@@ -417,6 +417,21 @@ function bindInput() {
   joy.addEventListener('pointermove', e => { if (e.pointerId === joyId) joyMove(e); });
   const joyEnd = e => { if (e.pointerId !== joyId) return; joyId = null; joy.classList.remove('active'); knob.style.transform = ''; joyInput.x = joyInput.z = 0; };
   joy.addEventListener('pointerup', joyEnd); joy.addEventListener('pointercancel', joyEnd); joy.addEventListener('lostpointercapture', joyEnd);
+  // a tablet sometimes loses the "finger lifted" of the joystick (a popup, the finger slid off the screen edge):
+  // then the stick stayed pushed. Any finger lifted anywhere is checked, and when no finger is left on the
+  // joystick it lets go.
+  const joyRelease = () => { if (joyId === null) return; joyId = null; joy.classList.remove('active'); knob.style.transform = ''; joyInput.x = joyInput.z = 0; };
+  window.addEventListener('pointerup', e => { if (e.pointerId === joyId) joyRelease(); }, true);
+  window.addEventListener('pointercancel', e => { if (e.pointerId === joyId) joyRelease(); }, true);
+  const joyTouchCheck = e => {
+    if (joyId === null) return;
+    const r = joy.getBoundingClientRect(), pad = r.width * 1.5;
+    const still = [...e.touches].some(t => t.clientX > r.left - pad && t.clientX < r.right + pad && t.clientY > r.top - pad && t.clientY < r.bottom + pad);
+    if (!still) joyRelease();
+  };
+  window.addEventListener('touchend', joyTouchCheck, true); window.addEventListener('touchcancel', joyTouchCheck, true);
+  window.addEventListener('blur', joyRelease);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) joyRelease(); });
 
   // the big action button: tap = use, press and hold = work at the prep table / drinks
   const act = $('action');
@@ -476,7 +491,8 @@ function autoQuality(dt) {
 let last = performance.now(), sessionT = 0;
 const portraitMQ = matchMedia('(orientation: portrait)');
 function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  // up to 0.1 s a frame: on a slow computer the game keeps its real speed (walking is done in smaller steps)
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
   // a phone or tablet held upright shows the "turn your phone" card: the day waits (guests do not run out of patience)
   if (game && document.body.classList.contains('touch-device') && portraitMQ.matches) { requestAnimationFrame(loop); return; }
   if (game) {
@@ -500,12 +516,32 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
+// playing with friends: the host's restaurant keeps running while the host's tab is hidden (another tab, minimised).
+// A hidden tab gets no frames, so a small worker's timer (not slowed down in hidden tabs) runs the game instead,
+// without drawing it. Otherwise the friends' game would stand still.
+let bgWorker = null;
+const idleInput = { dx: 0, dz: 0, hold: false, use: false };
+function bgTick() {
+  if (!document.hidden || !game || Net.role !== 'host') return;
+  const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
+  try { game.update(dt, idleInput); world.scene.updateMatrixWorld(); Net.tick(dt); } catch (e) { console.warn(e); }
+}
+function hostBackground() {
+  const want = document.hidden && !!game && Net.role === 'host';
+  if (want && !bgWorker) {
+    try {
+      bgWorker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50);'], { type: 'text/javascript' })));
+      bgWorker.onmessage = bgTick;
+    } catch (e) { bgWorker = null; }
+  } else if (!want && bgWorker) { bgWorker.terminate(); bgWorker = null; last = performance.now(); }
+}
+
 window.addEventListener('beforeunload', () => game && game.save());
-document.addEventListener('visibilitychange', () => { if (document.hidden && game) game.save(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && game) game.save(); hostBackground(); });
 boot().catch(e => { console.error(e); $('loadtext').textContent = 'Something went wrong while loading. Please reload the page.'; });
 
 // for testing in the browser console
-window.WRT = { get game() { return game; }, get world() { return world; } };
+window.WRT = { get game() { return game; }, get world() { return world; }, get hostInBackground() { return !!bgWorker; } };
 // testing on this computer only (localhost): WRT.play('ITA') opens a throw-away restaurant straight away, never saved
 if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) WRT.play = (iso3, save) => {
   Saves.save = () => {}; Sound.setPlatformMute(true);

@@ -29,9 +29,13 @@ const PEERJS = ['js/vendor/peerjs.min.js', 'https://unpkg.com/peerjs@1.5.4/dist/
 const PREFIX = 'wrt5-';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';     // no 0/O or 1/I: easy to read out loud
 // what friends may do in the shop (when the host allows it) and what stays with the host
-const SHOP_CALLS = ['addStaff', 'hireForeignChef', 'buyTable', 'buyTableTier', 'buyPatio', 'buyLounge', 'buyEquipment', 'buyDecor', 'buyReno', 'buyService'];
-const HOST_CALLS = ['rename', 'setHours', 'setDesign', 'startNextDay', 'stepLook', 'skipTutorial', 'setSign'];
-const HOST_TARGETS = ['doorSign', 'hoursBoard', 'nameSign'];
+const SHOP_CALLS = ['addStaff', 'hireForeignChef', 'buyTable', 'buyTableTier', 'buyPatio', 'buyLounge', 'buyEquipment', 'buyDecor', 'buyReno', 'buyService', 'setDesign', 'stepLook'];
+// asked for by the owner: every player may open / close, rename, change the hours and start the next day, like the host.
+// Spending the shared money or changing the restaurant's look needs the host's OK (the "friends may use the shop" switch).
+const HOST_CALLS = ['skipTutorial'];                          // the host's own lesson (a friend has one of their own)
+const FREE_CALLS = ['rename', 'setHours', 'startNextDay'];
+const HOST_TARGETS = [];                                      // (none now: every player may use the signs)
+const LOCAL_TARGETS = ['hoursBoard', 'nameSign'];             // these open a panel on the friend's own screen
 // what in the save changes the building itself: when one of these changes, friends build the restaurant again
 const WORLD_KEYS = ['tables', 'tableTier', 'patio', 'lounge', 'equipment', 'decor', 'sides', 'floors', 'kitchenTier', 'design', 'services', 'foreign', 'waiters', 'chefs'];
 const r2 = v => Math.round(v * 100) / 100;
@@ -237,7 +241,7 @@ export const Net = {
     if (!peer) throw Object.assign(new Error('no code'), { type: 'network' });
     this.peer = peer; this.code = code; this.role = 'host';
     this.max = T.maxPlayers; this.allowShop = T.allowShopAtStart;
-    this.ids = new WeakMap(); this.nextId = 1; this.sendT = 0; this.sigT = 0; this.sig = this.worldSig(g);
+    this.ids = new WeakMap(); this.nextId = 1; this.sendT = 0; this.sigT = 0; this.sig = this.worldSig(g); this.lastPending = !!g.pendingNextDay;
     g.net = this; g.paused = false;
     peer.on('connection', conn => this.onConnect(conn));
     peer.on('disconnected', () => { if (this.peer === peer && !peer.destroyed) try { peer.reconnect(); } catch (e) { /* gone */ } });
@@ -306,8 +310,8 @@ export const Net = {
     const net = this, real = this.ui;
     const own = {
       toast(msg, kind) { if (kind === 'money' || kind === 'level' || kind === 'loss') real.toast(msg, kind); else net.send(c, { t: 'toast', msg, kind }); },
-      openPanel() { net.send(c, { t: 'toast', msg: ONLY_HOST, kind: 'info' }); },
-      openRename() { net.send(c, { t: 'toast', msg: ONLY_HOST, kind: 'info' }); },
+      openPanel(kind) { if (kind === 'hours') net.send(c, { t: 'open', k: 'hours' }); else net.send(c, { t: 'toast', msg: ONLY_HOST, kind: 'info' }); },
+      openRename() { net.send(c, { t: 'open', k: 'rename' }); },
       closePanel() { net.send(c, { t: 'close' }); },
       vibrate() { },
       panelOpen: false,
@@ -352,6 +356,13 @@ export const Net = {
           if (HOST_TARGETS.includes(t.type)) { g.ui.toast(ONLY_HOST, 'info'); return; }
           if (m.pos.distanceTo(g.approachFor(t, m.pos)) < REACH + 0.3) g.interact(t);
         });
+        else if (q.t === 'call' && FREE_CALLS.includes(q.m)) {
+          const a = Array.isArray(q.a) ? q.a : [];
+          if (q.m === 'rename' && typeof a[0] === 'string') this.asRemote(c, () => g.rename(a[0]));
+          else if (q.m === 'setHours' && Number.isFinite(a[0]) && Number.isFinite(a[1])) { g.setHours(a[0], a[1]); this.sendHudSoon = true; }
+          else if (q.m === 'startNextDay' && g.pendingNextDay) { g.startNextDay(); if (this.ui.panelOpen && this.ui.panelKind === 'day') this.ui.closePanel(); }
+          this.sendHudSoon = true;
+        }
         else if (q.t === 'call') {
           if (!SHOP_CALLS.includes(q.m) || typeof g[q.m] !== 'function') { this.send(c, { t: 'toast', msg: ONLY_HOST, kind: 'info' }); continue; }
           if (!this.allowShop) { this.send(c, { t: 'toast', msg: 'Only the host can buy things. The host can let friends use the shop (Settings).', kind: 'info' }); continue; }
@@ -359,7 +370,7 @@ export const Net = {
           if (q.m === 'addStaff') args[1] = false;                   // never a free hire
           if (q.m === 'hireForeignChef') args.length = 1;
           this.asRemote(c, () => g[q.m](...args));
-          this.realToast(`${c.name} used the shop.`, 'info');
+          if (q.m !== 'stepLook' && q.m !== 'setDesign') this.realToast(`${c.name} used the shop.`, 'info');
           this.sendHudSoon = true;
         }
       }
@@ -441,6 +452,9 @@ export const Net = {
       const sig = this.worldSig(g);
       if (sig !== this.sig) { this.sig = sig; for (const c of this.clients.values()) this.sendWorld(c); }
     }
+    // the day is over: everyone sees the nightfall and the day report (asked for by the owner)
+    if (g.pendingNextDay && !this.lastPending && g.lastReport) this.broadcast({ t: 'dayEnd', r: g.lastReport });
+    this.lastPending = !!g.pendingNextDay;
     this.sendT += dt;
     if (this.sendT < 1 / T.sendRate && !this.sendHudSoon) return;
     this.sendT = 0; this.sendHudSoon = false;
@@ -502,6 +516,14 @@ export const Net = {
     if (d.t === 'world') { this.buildFromHost(d); return; }
     if (d.t === 'toast') { this.ui.toast(String(d.msg).slice(0, 200), d.kind); if (d.kind === 'money') Sound.play('cash'); return; }
     if (d.t === 'close') { this.ui.closePanel(); return; }
+    const g = this.mirror && this.mirror.g;
+    if (d.t === 'open' && g) { if (d.k === 'hours') this.ui.openPanel('hours', g); else if (d.k === 'rename') this.ui.openRename(g); return; }
+    if (d.t === 'dayEnd' && g) {
+      g.lastReport = d.r; g.pendingNextDay = true;
+      const report = () => { if (g.pendingNextDay && this.role === 'client') { this.ui.openPanel('day', g); Sound.play(d.r && d.r.profit >= 0 ? 'level' : 'click'); } };
+      if (g.world.dayNight && !this.ui.panelOpen) g.world.dayNight.nightfall(report); else report();
+      return;
+    }
     if (d.t === 'bye') { this.lost('The host closed the game.'); return; }
     if (d.t === 's' && this.mirror) this.applySnapshot(d);
   },
@@ -518,12 +540,22 @@ export const Net = {
       this.toHost({ t: 'call', m, a: a.map(x => (typeof x === 'object' ? null : x)) }); return true;
     };
     for (const m of HOST_CALLS) g[m] = () => { this.ui.toast(ONLY_HOST, 'info'); return false; };
+    g.skipTutorial = () => { if (this.ft) this.ft.done = true; if (g.arrow) g.arrow.visible = false; };   // the friend's own lesson
+    // what every player may do: shown here at once, done for real in the host's game
+    const G = Object.getPrototypeOf(g);
+    g.rename = name => {
+      name = String(name || '').trim().slice(0, 24); if (!name || name === g.name) return;
+      g.name = name; g.world.setName(name); this.toHost({ t: 'call', m: 'rename', a: [name] });
+    };
+    g.setHours = (open, close) => { G.setHours.call(g, open, close); this.toHost({ t: 'call', m: 'setHours', a: [g.hours.open, g.hours.close] }); };
+    g.startNextDay = () => { this.toHost({ t: 'call', m: 'startNextDay', a: [] }); };
     g.onTap = target => this.clientTap(g, target);
     const y = d.you || {}, p = g.player;
     if (Array.isArray(y.p)) { p.pos.set(y.p[0], y.p[1], y.p[2]); p.floor = y.fl | 0; p.face = y.f || 0; p.obj.rotation.y = p.face; }
     this.myNumber = y.n;
     this.mirror = new Mirror(g);
     if (this.hud) this.applyHud(g, this.hud, true);
+    if (this.waiting) { this.ft = { step: 0, moved: 0, t: 0 }; }
     if (this.waiting) { this.waiting = false; this.ui.toast(`You joined the restaurant as Player ${y.n}. Work together: the money is shared.`, 'level'); }
   },
   applySnapshot(d) {
@@ -550,17 +582,21 @@ export const Net = {
       servedCount: h.served, lostCount: h.lost, pendingNextDay: h.pending, tutorialDone: h.tut, orders: h.orders || [] });
     g.goalsDone = new Set(h.goals || []);
     const ui = this.ui;
+    if (!h.pending && ui.panelOpen && ui.panelKind === 'day') ui.closePanel();     // someone started the next day
     if (ui.panelOpen && ui.panelKind === 'settings' && (this.lastNp !== h.np || this.lastShop !== h.shop)) ui.renderPanel();
     this.lastNp = h.np; this.lastShop = h.shop;
   },
   clientTap(g, target) {
     if (!target || target.type === 'floor') return;
     if (HOST_TARGETS.includes(target.type)) { this.ui.toast(ONLY_HOST, 'info'); return; }
+    if (target.type === 'nameSign') { g.interact(target); return; }        // renaming works from anywhere
     const p = g.player, spot = g.approachFor(target, p.pos);
+    if (LOCAL_TARGETS.includes(target.type) && p.pos.distanceTo(spot) < REACH) { g.interact(target); return; }
     if (p.pos.distanceTo(spot) >= REACH) { this.ui.toast(`Walk closer first, then ${this.ui.inputMode === 'keys' ? 'press E' : 'press USE'}.`, 'info'); return; }
     const t = { type: target.type };
     if (target.type === 'table') t.n = g.world.tables.indexOf(target.table);
     if (target.type === 'station') t.id = target.id;
+    if (this.ft) this.ft.used = true;
     this.toHost({ t: 'tap', target: t });
   },
   // the friend's game, each frame: walk your own chef, show what the host sent
@@ -592,7 +628,47 @@ export const Net = {
     animateCharacter(p.obj, p.vel, dt, { carrying: !!you.c, working: atWork });
     W.updateFx(dt);
     if (!W.cinematic) W.updateCamera(dt, p.pos, p.obj.scale.y);
-    return { tutorial: null, holdStation: you.ho ? { order: you.ho } : null, action: you.a || null, near: null };
+    const tutorial = this.friendTutorial(g, dt, input, you);
+    return { tutorial, holdStation: you.ho ? { order: you.ho } : null, action: you.a || null, near: null };
+  },
+  // a short lesson for a friend who joins (asked for by the owner: the friend got no tutorial).
+  // Each card goes away when the friend has done what it says.
+  friendTutorial(g, dt, input, you) {
+    const ft = this.ft; if (!ft || ft.done) return null;
+    const p = g.player, U = g.useHint(), arrow = g.arrow;
+    if (ft.last) ft.moved += Math.hypot(p.pos.x - ft.last.x, p.pos.z - ft.last.z);
+    ft.last = { x: p.pos.x, z: p.pos.z };
+    if (input.use && you.a) ft.used = true;
+    let card = null, at = null;
+    if (ft.step === 0) {
+      card = { title: `Welcome, Player ${this.myNumber || 2}!`, detail: this.ui.inputMode === 'keys' ? 'Walk with W A S D or the arrow keys.' : 'Walk with the joystick.' };
+      if (ft.moved > 2.5) ft.step = 1;
+    }
+    if (ft.step === 1) {
+      card = { title: 'Help the guests', detail: `Walk to a guest who needs something and ${U}. Watch the bubble over their head.` };
+      if (ft.used) ft.step = 2;
+    }
+    if (ft.step === 2) {
+      card = { title: 'Cook the food', detail: `Take a ticket from the ticket stand (${U}), then cook it where the ticket says.` };
+      at = g.world.ticketStand && g.world.ticketStand.pos;
+      if (you.c) { ft.step = 3; ft.carried = true; }
+    }
+    if (ft.step === 3) {
+      card = { title: 'Finish the order', detail: `Cook every step, then carry the dish to the guest's table and ${U}.` };
+      if (!you.c && ft.carried) { ft.carried = false; ft.served = (ft.served || 0) + 1; }
+      else if (you.c) ft.carried = true;
+      if (ft.served >= 2) { ft.step = 4; ft.t = 0; }
+    }
+    if (ft.step === 4) {
+      ft.t += dt;
+      card = { title: 'Great teamwork!', detail: 'All the money goes to the restaurant you share with the host.' };
+      if (ft.t > 6) { ft.done = true; card = null; }
+    }
+    if (arrow) {
+      arrow.visible = !!at;
+      if (at) { arrow.position.set(at.x, (at.y > 2 ? at.y : 0) + 3.0 + Math.sin(performance.now() / 180) * 0.2, at.z); arrow.rotation.y += dt * 3; }
+    }
+    return card;
   },
   toHost(msg) { try { if (this.role === 'client' && this.conn && this.conn.open) this.conn.send(msg); } catch (e) { /* closed */ } },
   lost(why) {
@@ -624,7 +700,7 @@ export const Net = {
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     if (this.role === 'client') {
       const h = this.hud || {};
-      return `<div class="net-box"><b>Playing with friends</b><p class="muted">You are Player ${this.myNumber || '?'} in ${esc(g.name)} (code <b>${esc(this.code)}</b>). ${h.np || 1} of ${h.max || T.maxPlayers} players. The money is shared${h.shop ? ', and everyone may use the shop' : '; only the host uses the shop'}.</p>
+      return `<div class="net-box"><b>Playing with friends</b><p class="muted">You are Player ${this.myNumber || '?'} in ${esc(g.name)} (code <b>${esc(this.code)}</b>). ${h.np || 1} of ${h.max || T.maxPlayers} players. The money is shared. Everyone may open or close, rename and set the hours${h.shop ? '; the host lets everyone use the shop and change the look too' : '; only the host uses the shop and changes the look'}.</p>
         <button class="btn wide" id="net-leave">Leave the restaurant</button></div>`;
     }
     if (this.role === 'host') {
@@ -636,7 +712,8 @@ export const Net = {
         <p class="muted">Friends press <b>Join a friend</b> on the main menu and type this code. ${this.clients.size + 1} of ${this.max} players: ${who.map(esc).join(', ')}.</p>
         <b>Most players</b>${seg('max', nums, this.max)}
         ${this.clients.size + 1 > this.max ? '<p class="muted">Nobody is sent away; new friends cannot join until there is room.</p>' : ''}
-        <b>Friends may use the shop</b>${seg('shop', [[false, 'Off'], [true, 'On']], this.allowShop)}
+        <p class="muted">Everyone may open or close the restaurant, rename it and set the hours.</p>
+        <b>Friends may use the shop and change the look</b>${seg('shop', [[false, 'Off'], [true, 'On']], this.allowShop)}
         <button class="btn wide" id="net-stop">Stop playing with friends</button></div>`;
     }
     return `<div class="net-box"><b>Playing with friends</b><p class="muted">Up to ${T.maxPlayers} players work together in this restaurant. You host; friends join with a code.</p>

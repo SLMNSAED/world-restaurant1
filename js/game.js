@@ -1025,7 +1025,15 @@ export class Game {
   }
 
   // walking with WASD / arrows or the on-screen joystick (a half-pushed joystick walks slower)
+  // a slow computer (few frames a second): the walk is done in small steps, so the chef keeps its real speed
+  // and still cannot step through a wall
   keyboardMove(dx, dz, dt) {
+    if (dt <= 0.05) return this.moveStep(dx, dz, dt);
+    const n = Math.ceil(dt / 0.05), p = this.player; let sp = 0;
+    for (let i = 0; i < n; i++) { this.moveStep(dx, dz, dt / n); sp += p.moveSpeed; }
+    p.moveSpeed = sp / n;
+  }
+  moveStep(dx, dz, dt) {
     const p = this.player;
     p.moveSpeed = 0;
     if (!dx && !dz) return;
