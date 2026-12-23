@@ -406,8 +406,13 @@ function bindInput() {
     if (d > max) { x *= max / d; y *= max / d; }
     knob.style.transform = `translate(${x}px, ${y}px)`;
     const k = Math.min(1, d / max), dead = 0.12;
-    const m = k < dead ? 0 : (k - dead) / (1 - dead);
-    joyInput.x = d ? x / Math.hypot(x, y) * m : 0; joyInput.z = d ? y / Math.hypot(x, y) * m : 0;
+    const m = k < dead ? 0 : Math.min(1, (k - dead) / (T.mobile.fullAt - dead));
+    // a thumb is never exactly straight: close to up, down, left or right counts as straight (else the chef drifts
+    // sideways and the camera keeps turning after them, so they walk in circles)
+    const Q = Math.PI / 2, s = T.mobile.straightDeg * Math.PI / 180, a = Math.atan2(y, x), ax = Math.round(a / Q) * Q, o = a - ax;
+    const b = ax + Math.sign(o) * Math.max(0, Math.abs(o) - s) * (Q / 2) / (Q / 2 - s);
+    joyInput.x = Math.cos(b) * m; joyInput.z = Math.sin(b) * m;
+    if (Math.abs(joyInput.x) < 1e-6) joyInput.x = 0; if (Math.abs(joyInput.z) < 1e-6) joyInput.z = 0;
   };
   joy.addEventListener('pointerdown', e => {
     e.preventDefault(); ui.setInputMode(e.pointerType === 'touch' ? 'touch' : 'mouse'); Sound.unlock();
@@ -425,9 +430,8 @@ function bindInput() {
   window.addEventListener('pointercancel', e => { if (e.pointerId === joyId) joyRelease(); }, true);
   const joyTouchCheck = e => {
     if (joyId === null) return;
-    const r = joy.getBoundingClientRect(), pad = r.width * 1.5;
-    const still = [...e.touches].some(t => t.clientX > r.left - pad && t.clientX < r.right + pad && t.clientY > r.top - pad && t.clientY < r.bottom + pad);
-    if (!still) joyRelease();
+    // (a touch belongs to where it started, however far the thumb has slid since)
+    if (![...e.touches].some(t => joy.contains(t.target))) joyRelease();
   };
   window.addEventListener('touchend', joyTouchCheck, true); window.addEventListener('touchcancel', joyTouchCheck, true);
   window.addEventListener('blur', joyRelease);
@@ -461,7 +465,9 @@ const joyInput = { x: 0, z: 0 };
 function readInput() {
   input.dx = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('q') || keys.has('arrowleft') ? 1 : 0);
   input.dz = (keys.has('s') || keys.has('arrowdown') ? 1 : 0) - (keys.has('w') || keys.has('z') || keys.has('arrowup') ? 1 : 0);
-  if (!input.dx && !input.dz) { input.dx = joyInput.x; input.dz = joyInput.z; }
+  const stick = !input.dx && !input.dz && (joyInput.x || joyInput.z);
+  if (stick) { input.dx = joyInput.x; input.dz = joyInput.z; }
+  if (world) world.camSwing = stick ? T.mobile.camSwing : undefined;
   input.hold = btnHold || keyHold || mouseHold;
 }
 

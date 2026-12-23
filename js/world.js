@@ -631,6 +631,7 @@ export class World {
     this.groundLeft = null; this.designExt = null; this.upSideWall = []; this.sideCap = []; this.sideRoof = []; this.upCeil = []; this.roof = null;
     // the kitchen starts small every time (the bigger-kitchen renovation moves these forward again)
     L.counterZ = KITCHEN0.counterZ; L.ticketStand.z = KITCHEN0.standZ; this.kitchenBig = false; this.kitchenExtra = [];
+    this.kitchenTier = 0; this.kext = null; this.sideWall = null;   // (left over from the last restaurant, they kept its upgrades from being built again)
     G.blockRect(7.5, -8.5, 15.5, 8.6);           // the shop next door (until the restaurant takes it over)
     G.blockRect(15.5, -8.5, 25.5, 8.6);          // the shops past it (never taken over; only their footpath is walked)
     G.blockRect(-14.5, -8.5, -7.5, 8.6);         // and the one on the left
@@ -1731,7 +1732,7 @@ export class World {
     const fh = this.followHint;
     if (fh && fh.forward && performance.now() - (this.lastDrag || 0) > 1200) {
       let d = (fh.face + Math.PI) - this.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-      this.yaw += d * Math.min(1, dt * 1.6);
+      this.yaw += d * Math.min(1, dt * (this.camSwing ?? 1.6));
     }
     this.camTarget.set(follow.x, Math.max(0, follow.y) + 1.35, follow.z);
     if (this.camFocus.y < 0.5) this.camFocus.copy(this.camTarget);
@@ -1945,7 +1946,7 @@ export class World {
 
   clear() {
     this.scene.clear();   // geometry and materials are shared and cached, so they are kept for the next restaurant
-    this.pickables = []; this.tables = []; this.stations = {}; this.fx = []; this.grid = new Grid(); this.grids = [this.grid]; this.sky = null; this.dayNight = null; this._nightCam = false; this.decor = {}; this.tableTier = 0; this.patioParts = null; this.equipment = {}; this.reno ={ floors: 0, sides: [[false, false], [false, false], [false, false]] }; this.upper = []; this.flyers = [];
+    this.pickables = []; this.tables = []; this.stations = {}; this.fx = []; this.grid = new Grid(); this.grids = [this.grid]; this.sky = null; this.dayNight = null; this._nightCam = false; this.decor = {}; this.tableTier = 0; this.patioParts = null; this.equipment = {}; this.reno ={ floors: 0, sides: [[false, false], [false, false], [false, false]] }; this.upper = []; this.flyers = []; this.renoBuild = null;
     this.lights();
   }
 }

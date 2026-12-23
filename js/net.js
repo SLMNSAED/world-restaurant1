@@ -241,7 +241,7 @@ export const Net = {
     if (!peer) throw Object.assign(new Error('no code'), { type: 'network' });
     this.peer = peer; this.code = code; this.role = 'host';
     this.max = T.maxPlayers; this.allowShop = T.allowShopAtStart;
-    this.ids = new WeakMap(); this.nextId = 1; this.sendT = 0; this.sigT = 0; this.sig = this.worldSig(g); this.lastPending = !!g.pendingNextDay;
+    this.ids = new WeakMap(); this.nextId = 1; this.sendT = 0; this.sigT = 0; this.sig = this.worldSig(g); this.lastPending = !!g.pendingNextDay; this.lastBuild = g.building;
     g.net = this; g.paused = false;
     peer.on('connection', conn => this.onConnect(conn));
     peer.on('disconnected', () => { if (this.peer === peer && !peer.destroyed) try { peer.reconnect(); } catch (e) { /* gone */ } });
@@ -446,7 +446,15 @@ export const Net = {
   },
   hostTick(dt) {
     const g = this.game; if (!g) return;
-    this.sigT += dt;
+    // something is being built: every friend watches the builders too (asked for by the owner). Their restaurant is
+    // made again only a moment after the builders are done, so the animation is never cut short.
+    const b = g.building;
+    if (b && b !== this.lastBuild) {
+      const kind = b.reno ? 'reno' : b.patio ? 'patio' : b.lounge ? 'lounge' : b.service ? 'service' : 'decor', cam = g.world.cinematic;
+      this.broadcast({ t: 'build', kind, id: b.item.id || '', secs: b.t, cam: cam ? [cam.pos.toArray(), cam.look.toArray()] : null });
+    }
+    this.lastBuild = b;
+    this.sigT = b ? 0 : this.sigT + dt;
     if (this.sigT > 1) {
       this.sigT = 0;
       const sig = this.worldSig(g);
@@ -524,13 +532,17 @@ export const Net = {
       if (g.world.dayNight && !this.ui.panelOpen) g.world.dayNight.nightfall(report); else report();
       return;
     }
+    if (d.t === 'build' && g) { this.playBuild(g, d); return; }
     if (d.t === 'bye') { this.lost('The host closed the game.'); return; }
     if (d.t === 's' && this.mirror) this.applySnapshot(d);
   },
   buildFromHost(d) {
     const s = d.save || {}, cu = this.hooks.cuisine(s.iso3);
     if (!cu) { this.lost('This restaurant\'s country is missing in this version of the game.'); return; }
+    const W = this.hooks.world, view = this.mirror ? { yaw: W.yaw, pitch: W.pitch, camDist: W.camDist } : null;
+    if (this.build) this.endBuild(W);
     const g = this.hooks.startClient(s, cu);
+    if (view) Object.assign(W, view);                        // made again after an upgrade: keep looking the same way
     // a friend's copy: nothing is simulated here, the host sends it all
     for (const st of g.staff) if (st.obj.parent) st.obj.parent.remove(st.obj);
     g.netClient = { update: (dt, input) => this.clientUpdate(g, dt, input) };
@@ -558,6 +570,32 @@ export const Net = {
     if (this.waiting) { this.ft = { step: 0, moved: 0, t: 0 }; }
     if (this.waiting) { this.waiting = false; this.ui.toast(`You joined the restaurant as Player ${y.n}. Work together: the money is shared.`, 'level'); }
   },
+  // the host's restaurant is being built on: the same builders, camera and new part here. (The host's save follows when
+  // they are done and settles everything.)
+  playBuild(g, d) {
+    const W = g.world, id = String(d.id || ''), secs = Math.max(0.5, Math.min(12, +d.secs || 3));
+    if (this.build) this.endBuild(W);
+    try {
+      if (d.kind === 'decor') { if (W.placeDecor(id, true, TUNING.decor.buildSeconds)) g.decorOwned.push(id); }
+      else if (d.kind === 'reno') { if (!g.renoOwned(id)) W.startRenoBuild(id, TUNING.reno.buildSeconds, () => g.raiseReno(id)); }
+      else if (d.kind === 'patio') { if (!g.patio) { g.patio = true; g.addPatioTables(); } }
+      else if (d.kind === 'lounge') { if (!g.lounge) { g.lounge = true; W.addFamilyTable(W.tables.length + 1); } }
+      else if (d.kind === 'service' && g.services && !g.services[id]) {
+        g.services[id] = true; g.svcHandoff(id, id === 'drive' ? W.buildDriveThru(true) : W.buildDeliveryShelf(true));
+      }
+    } catch (e) { console.warn('multiplayer build:', e); }
+    // the camera goes there, unless this friend is typing a name or reading the day report
+    let shot = null;
+    if (Array.isArray(d.cam) && !W.cinematic) {
+      if (this.ui.panelOpen) this.ui.closePanel();
+      shot = { pos: new THREE.Vector3(...d.cam[0]), look: new THREE.Vector3(...d.cam[1]) };
+      W.cinematic = shot; this.focus = null; W.stationFocus = null;
+      for (const o of W.firstPersonOnly || []) o.visible = true;
+    }
+    this.build = { t: secs, shot };
+    Sound.play('click');
+  },
+  endBuild(W) { const b = this.build; this.build = null; if (b && b.shot && W.cinematic === b.shot) W.cinematic = null; },
   applySnapshot(d) {
     const M = this.mirror, g = M.g;
     if (d.D) for (const k in d.D) this.dishes.set(k, d.D[k]);
@@ -601,7 +639,13 @@ export const Net = {
   },
   // the friend's game, each frame: walk your own chef, show what the host sent
   clientUpdate(g, dt, input) {
-    const W = g.world, p = g.player, you = this.youInfo || {};
+    const W = g.world, p = g.player, you = this.youInfo || {}, b = this.build;
+    if (b) {                                                 // watching the builders, like the host
+      b.t -= dt;
+      if (Math.floor((b.t + dt) * 3) !== Math.floor(b.t * 3) && b.t > 1) Sound.play('click');
+      if (b.t <= 0) { this.endBuild(W); Sound.play('level'); }
+      else if (b.shot) input = { ...input, dx: 0, dz: 0, use: false, hold: false };
+    }
     const yaw = W.camMode === 'top' ? 0 : (W.yaw || 0), cy = Math.cos(yaw), sy = Math.sin(yaw);
     const atWork = !!(input.hold && you.hs);
     if (atWork) input = { ...input, dx: 0, dz: 0 };
@@ -683,6 +727,7 @@ export const Net = {
   stop() {
     const role = this.role; if (!role) return;
     this.role = null;
+    if (this.build) this.endBuild(this.hooks.world);
     if (role === 'host') {
       this.broadcast({ t: 'bye' });
       for (const c of [...this.clients.values()]) this.dropClient(c);

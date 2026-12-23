@@ -215,7 +215,10 @@ export const TUNING = {
   look: { toneMapping: 'neutral', exposure: 1.0, hemi: 1.3, sun: 0.75,
     outline: { on: true, color: '#3a2618', strength: 0.8, from: 0.04, to: 0.14, fadeNear: 22, fadeFar: 55 } },
   // phones and tablets (asked for by the owner; new, proposed): how fast a finger drag turns the camera
-  mobile: { lookSpeed: 1.0 },
+  // the walking joystick (fix for "movement on mobile is not right"; new, proposed): straightDeg = a thumb this close to
+  // straight up / down / left / right walks exactly straight; fullAt = how far to push for full speed (1 = the rim);
+  // camSwing = how fast the camera swings in behind the chef while walking (the keyboard uses 1.6)
+  mobile: { lookSpeed: 1.0, straightDeg: 14, fullAt: 0.8, camSwing: 0.6 },
   // playing with friends (asked for by the owner: one player hosts, at most 5 in a restaurant including the host;
   // the host may set a lower limit, never a higher one). Everyone works in the host's restaurant with the host's
   // money; friends may use the shop only when the host switches it on (off at first).

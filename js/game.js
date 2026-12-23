@@ -64,7 +64,7 @@ export class Game {
     if (s.annex) sides[0][0] = true;
     const floors = Math.min(2, s.floors || 0);
     if (floors) sides[0][0] = sides[0][1] = true;            // older saves: floor 2 came straight after the right room
-    this.reno = { floors, sides, kitchen: Math.max(s.kitchen ? 1 : 0, Math.min(3, s.kitchenTier || 0)) };
+    this.reno = { floors, sides, kitchen: Math.max(s.kitchen ? 1 : 0, Math.min(5, s.kitchenTier || 0)) };
     world.applyRenovation(this.reno);
     this.writers = [];
     // the decor update (asked for by the owner): table settings, outdoor seating, kitchen equipment
@@ -1270,17 +1270,17 @@ export class Game {
     this.spend(item.cost, 'upgrade');
     this.ui.closePanel();
     const before = this.world.tables.length;
-    const shot = this.world.startRenoBuild(id, T.reno.buildSeconds, () => {
-      if (/^kitchen/.test(id)) { this.reno.kitchen = id === 'kitchen' ? 1 : +id.slice(7); this.bigKitchen(); this.save(); return; }
-      const { level, side } = renoTarget(id);
-      if (side == null) this.reno.floors = Math.max(this.reno.floors, level); else this.reno.sides[level][side] = true;
-      this.world.applyRenovation(this.reno);
-      for (const slot of this.renoSlots()) if (!this.world.tables.some(t => t.slot === slot)) this.world.addTable(slot, this.world.tables.length + 1);
-      this.save();
-    });
-    this.world.cinematic = shot;
+    this.world.cinematic = this.world.startRenoBuild(id, T.reno.buildSeconds, () => { this.raiseReno(id); this.save(); });
     this.building = { t: T.reno.buildSeconds + 0.8, item, reno: true, before };
     Sound.play('click');
+  }
+  // the new part appears (also in a friend's copy of the restaurant, see playBuild in net.js)
+  raiseReno(id) {
+    if (/^kitchen/.test(id)) { this.reno.kitchen = id === 'kitchen' ? 1 : +id.slice(7); this.bigKitchen(); return; }
+    const { level, side } = renoTarget(id);
+    if (side == null) this.reno.floors = Math.max(this.reno.floors, level); else this.reno.sides[level][side] = true;
+    this.world.applyRenovation(this.reno);
+    for (const slot of this.renoSlots()) if (!this.world.tables.some(t => t.slot === slot)) this.world.addTable(slot, this.world.tables.length + 1);
   }
 
   // ---------------------------------------------------------------- the decor update: names, table settings, patio, equipment
