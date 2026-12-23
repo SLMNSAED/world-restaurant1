@@ -282,6 +282,7 @@ body.input-touch .goal { font-size: 10.5px; }
   background: radial-gradient(circle, #ffffff22 0 55%, #ffffff10 56%); border: 3px solid #ffffff55; box-shadow: 0 4px 14px #0005; pointer-events: auto !important; touch-action: none; }
 .joy-knob { position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%;
   background: radial-gradient(circle at 40% 35%, #ffffff, #c9d3da); box-shadow: 0 3px 8px #0007; pointer-events: none; }
+.joy::before { content: ''; position: absolute; inset: -44px -44px -12px -18px; border-radius: 40px; }   /* a thumb that lands just beside the stick still walks */
 .joy.active { border-color: #ffffffaa; }
 body.input-keys .joy, body.input-mouse .joy { display: none; }
 /* PC mouse look: a hint until the mouse is locked, then a small dot in the middle */
