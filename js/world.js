@@ -30,8 +30,9 @@ export const LAYOUT = {
   floorSlots: [[-3.4, -4.6], [1.0, -4.6], [5.0, -4.6], [-3.4, -0.4], [1.0, -0.4], [5.0, -0.4]],   // each upper floor
   patioSlots: [[-5.5, 9.9], [5.5, 9.9]],                                               // outdoor seating (new, proposed)
   patioFirst: 41,                                                                      // their slot numbers: 41, 42
-  // the family lounge (new, proposed): the free floor right of the middle tables; seats [x, z, facing] from the middle
-  family: { x: 4.4, z: 0.5, slot: 43, seats: [[-0.5, -0.8, 0], [0.5, -0.8, 0], [-0.5, 0.8, Math.PI], [0.5, 0.8, Math.PI], [1.3, 0, -Math.PI / 2]] },
+  // the family lounge (places new, proposed): four long tables in their own room past the right room, slot numbers
+  // 43-46; seats [x, z, facing] from the middle of a table that lies along x, every table is then turned by ry
+  family: { slots: [[16.75, -0.4], [19.75, -0.4], [16.75, 4.2], [19.75, 4.2]], ry: -Math.PI / 2, slot: 43, seats: [[-0.5, -0.8, 0], [0.5, -0.8, 0], [-0.5, 0.8, Math.PI], [0.5, 0.8, Math.PI], [1.3, 0, -Math.PI / 2]] },
   passX: -1.5,
   ticketStand: { x: 1.65, z: -3.4 },   // on the counter, right of the pass
 };
@@ -60,6 +61,9 @@ export const SIDES = [
   { s: -1, box: [-13.75, -2.25, -7.4, 7.8], door: [-7.6, -1.45, -6.6, 3.05], op: [-1.6, 3.2], room: [-13.85, -2.4, -7.5, 7.9], cx: -10.6, w: 6.8,
     ground: ['annl_walls', 'annl_ceiling'], wallOpen: 'bld_left_open', cap: 'annl_upper', storey: 'annl_storey', slab: 'annl_slab', ceil: 'annl_ceiling', roof: 'annl_roof', scaff: [-12.4, -9.0] },
 ];
+// the family lounge: the camera's box and the opening's, the walkable room, and what stands in it (play corner, planter)
+const LOUNGE = { box: [15.25, -2.25, 21.6, 7.8], door: [14.5, -1.45, 15.4, 5.25], op: [-1.5, 5.4], room: [15.5, -2.4, 21.5, 7.9],
+  blocks: [[19.3, 7.0, 21.7, 8.0], [15.3, 7.4, 17.1, 8.0]] };
 // floors are 3.1 m apart. The stairs run along the left wall in two lanes (see tools/blender/make_building.py):
 // flight f joins floor f and floor f + 1; even flights use lane A and climb toward the front, odd ones lane B and climb back.
 export const FH = 3.1;
@@ -165,7 +169,6 @@ const DECOR_SPOTS = {
   // regional pieces (tools/blender/make_decor2.py; new, proposed spots): the free floor where a 6th table would go,
   // the ceiling between the middle tables, and both sides of the front door outside
   rgCenter:   { at: [4.6, 0, 0.5], ry: -Math.PI / 4, block: [4.15, 0.05, 5.05, 0.95], cam: [1.6, 2.0, 3.4], lookUp: 0.9 },
-  rgCenterLounge: { at: [6.45, 0, -1.15], ry: -Math.PI / 2, block: [6.0, -1.6, 6.9, -0.7], cam: [3.6, 2.0, 1.6], lookUp: 0.9 },   // once the family lounge takes its floor
   rgCeiling:  { at: [2.3, 2.88, 1.6], cam: [0.6, 1.6, 5.2], lookUp: -0.4 },
   rgDoor:     { at: [0, 0, 8.6], pair: [[-1.7, 0], [1.7, 0]], block: [-2.0, 8.3, -1.4, 8.9], block2: [1.4, 8.3, 2.0, 8.9], cam: [0, 1.7, 12.5], lookUp: 0.8 },
 };
@@ -636,7 +639,7 @@ export class World {
     this.groundLeft = null; this.designExt = null; this.upSideWall = []; this.sideCap = []; this.sideRoof = []; this.upCeil = []; this.roof = null;
     // the kitchen starts small every time (the bigger-kitchen renovation moves these forward again)
     L.counterZ = KITCHEN0.counterZ; L.ticketStand.z = KITCHEN0.standZ; this.kitchenBig = false; this.kitchenExtra = [];
-    this.kitchenTier = 0; this.kext = null; this.sideWall = null;   // (left over from the last restaurant, they kept its upgrades from being built again)
+    this.kitchenTier = 0; this.kext = null; this.sideWall = null; this.lounge = false; this.annexWalls = null;   // (left over from the last restaurant, they kept its upgrades from being built again)
     G.blockRect(7.5, -8.5, 15.5, 8.6);           // the shop next door (until the restaurant takes it over)
     G.blockRect(15.5, -8.5, 25.5, 8.6);          // the shops past it (never taken over; only their footpath is walked)
     G.blockRect(-14.5, -8.5, -7.5, 8.6);         // and the one on the left
@@ -693,13 +696,14 @@ export class World {
 
     // the street outside (Blender: footpath, guard rail, poles and cables, shops, buildings across the road)
     const useStreet = useTown || hasModel('street_ground');
-    const parts = useTown ? ['town_ground', 'town_rail', 'town_poles', 'town_shops', 'town_nextdoor', 'town_nextdoor_left', 'town_lot', 'town_lot_left'] : ['street_ground', 'street_rail', 'street_poles', 'street_shops', 'street_far'];
+    const parts = useTown ? ['town_ground', 'town_rail', 'town_poles', 'town_shops', 'town_nextdoor', 'town_nextdoor_left', 'town_lot', 'town_lot_left', 'town_right'] : ['street_ground', 'street_rail', 'street_poles', 'street_shops', 'street_far'];
     if (useStreet) for (const n of parts) {
       const g = getModel(n); if (!g) continue;
       texturize(g, TOWN_TEX);                                // Poly Haven: asphalt, brick paving, brick and plaster shop walls
       if (n === 'town_nextdoor') this.nextdoor = g;
       if (n === 'town_nextdoor_left') this.nextdoorLeft = g;
-      if (n === 'town_lot') this.townLot = g;           // the shops that make way for the drive-thru
+      if (n === 'town_lot') this.townLot = g;           // the shop the family lounge takes over
+      if (n === 'town_right') this.townRight = g;       // the shops that make way for the drive-thru
       if (n === 'town_lot_left') this.townLotLeft = g;
       // thin poles, cables and rails would throw stripes of shadow across the dining room: they cast none
       if (!/_shops$/.test(n)) g.traverse(m => { if (m.isMesh) m.castShadow = false; });
@@ -907,8 +911,8 @@ export class World {
     const f = table.furn; f.clear();
     const key = DESIGNS[this.design || 0].name.toLowerCase(), tm = getModel(`ft_${key}_table`);
     if (table.family) {
-      // the family lounge: the long table, rug and plants (lounge.glb), and five chairs of the restaurant's look
-      const L = getModel('fam_lounge');
+      // the family lounge: the long table, rug and lamps (lounge.glb), and five chairs of the restaurant's look
+      const L = getModel('fam_table');
       if (L) { L.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; if (/^Accent/.test(m.material.name)) { m.material = m.material.clone(); m.material.color.set(this.accent); } } }); f.add(L); }
       else { const top = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.06, 0.95), this.tableWoodMat || mat('#7a5444')); top.position.y = 0.75; f.add(top); }
       for (const [sx, sz, face] of LAYOUT.family.seats) {
@@ -975,32 +979,48 @@ export class World {
     return table;
   }
 
-  // the family lounge: one long table for five (LAYOUT.family), on the ground floor
-  addFamilyTable(number) {
-    const old = this.tables.find(t => t.family); if (old) return old;
-    const F = LAYOUT.family, x = F.x, z = F.z, G = this.grid, group = new THREE.Group();
-    group.position.set(x, 0, z); this.scene.add(group);
-    const furn = new THREE.Group(); group.add(furn);
-    // the regional centre piece stood here: it moves to the wall beside the lounge
-    const rg = this.decor && this.decor.rgCenter;
-    if (rg) { const s = DECOR_SPOTS.rgCenterLounge; rg.obj.position.set(...s.at); rg.obj.rotation.y = s.ry; rg.spot = s; G.clearRect(...DECOR_SPOTS.rgCenter.block); G.blockRect(...s.block); }
-    const seats = F.seats.map(([sx, sz, face]) => {
-      const dx = Math.sin(face), dz = Math.cos(face);
-      return { sit: new THREE.Vector3(x + sx, 0, z + sz), face, approach: new THREE.Vector3(x + sx - dx * 0.75, 0, z + sz - dz * 0.75),
-        plate: new THREE.Vector3(x + sx + dx * 0.45, 0.8, z + sz + dz * 0.45), guest: null, dirty: null, dishMesh: null };
-    });
-    G.blockRect(x - 1.0, z - 1.05, x + 1.6, z + 1.05);       // the table and chairs
-    G.blockRect(x - 1.95, z - 1.1, x - 1.6, z + 1.1);        // the planter divider
-    const hit = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.8, 2.6), new THREE.MeshBasicMaterial({ visible: false }));
-    hit.position.set(0.3, 0.9, 0); group.add(hit);
-    const table = { slot: F.slot, number, floor: 0, family: true, group, furn, seats, vase: [], pos: new THREE.Vector3(x, 0, z),
-      approach: [new THREE.Vector3(x, 0, z + 1.55), new THREE.Vector3(x, 0, z - 1.55), new THREE.Vector3(x + 2.05, 0, z)] };
-    this.dressTable(table);
-    hit.userData.target = { type: 'table', table }; this.pickables.push(hit);
-    this.tables.push(table);
-    return table;
+  // the family lounge (asked for by the owner: a big room of its own, like the left room): it takes over the shop past
+  // the right room (Blender: fl_* and ann_walls_open in make_building.py). The right room has to be built first.
+  buildLounge() {
+    if (this.lounge) return;
+    this.lounge = true;
+    const S = this.scene, G = this.grid, put = this.renoPut.bind(this), L = LOUNGE;
+    if (this.annexWalls && getModel('ann_walls_open')) { S.remove(this.annexWalls); this.annexWalls = put('ann_walls_open'); }
+    for (const n of ['fl_walls', 'fl_ceiling', 'fl_roof']) put(n);
+    const t = tileTexture('#d9c3a0', '#cbb18a', 8), fl = new THREE.Mesh(new THREE.PlaneGeometry(6.9, 10.7), new THREE.MeshLambertMaterial({ map: t }));
+    fl.rotation.x = -Math.PI / 2; fl.position.set(18.4, 0.005, 2.75); fl.receiveShadow = true; S.add(fl); this.sideFloors.push(fl); this.dressFloor(fl);
+    for (const z of [-0.2, 5.2]) { const l = new THREE.PointLight('#fff1cf', 5, 8, 1.4); l.position.set(18.4, 2.3, z); S.add(l); }
+    if (this.townLot) this.townLot.visible = false;
+    const lot = TOWN && TOWN.lot, isLot = b => lot && Math.abs(b[0] - lot[0]) < 0.01 && Math.abs(b[1] - lot[1]) < 0.01;
+    this.walkSolids = (this.walkSolids || []).filter(b => !isLot(b));
+    this.solids = (this.solids || []).map(b => isLot(b) ? [b[0], b[1], b[2], b[3], 4.4] : b);      // from outside: as high as its sign
+    G.clearRect(14.6, L.op[0], 15.5, L.op[1]); G.clearRect(...L.room);
+    for (const b of L.blocks) G.blockRect(...b);
   }
-
+  // its long tables for five (LAYOUT.family), all on the ground floor. Returns how many were added.
+  addFamilyTables() {
+    this.buildLounge();
+    const F = LAYOUT.family, G = this.grid, c = Math.cos(F.ry), s = Math.sin(F.ry), had = this.tables.length;
+    F.slots.forEach(([x, z], i) => {
+      if (this.tables.some(t => t.slot === F.slot + i)) return;
+      const group = new THREE.Group(); group.position.set(x, 0, z); group.rotation.y = F.ry; this.scene.add(group);
+      const furn = new THREE.Group(); group.add(furn);
+      const seats = F.seats.map(([lx, lz, f0]) => {
+        const sx = lx * c + lz * s, sz = -lx * s + lz * c, face = f0 + F.ry, dx = Math.sin(face), dz = Math.cos(face);
+        return { sit: new THREE.Vector3(x + sx, 0, z + sz), face, approach: new THREE.Vector3(x + sx - dx * 0.7, 0, z + sz - dz * 0.7),
+          plate: new THREE.Vector3(x + sx + dx * 0.45, 0.8, z + sz + dz * 0.45), guest: null, dirty: null, dishMesh: null };
+      });
+      G.blockRect(x - 1.05, z - 1.0, x + 1.05, z + 1.6);         // the table and chairs (the fifth chair is toward the street)
+      const hit = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.8, 2.4), new THREE.MeshBasicMaterial({ visible: false }));
+      hit.position.set(0.3, 0.9, 0); group.add(hit);
+      const table = { slot: F.slot + i, number: this.tables.length + 1, floor: 0, family: true, group, furn, seats, vase: [], pos: new THREE.Vector3(x, 0, z),
+        approach: [new THREE.Vector3(x - 1.5, 0, z), new THREE.Vector3(x + 1.5, 0, z), new THREE.Vector3(x, 0, z + 2.05)] };
+      this.dressTable(table);
+      hit.userData.target = { type: 'table', table }; this.pickables.push(hit);
+      this.tables.push(table);
+    });
+    return this.tables.length - had;
+  }
   // table settings (tools/blender/make_decor2.py tt_1..3): every table gets the set of the tier bought
   setTableTier(n) { this.tableTier = n; for (const t of this.tables) this.applyTier(t); }
   applyTier(table) {
@@ -1055,7 +1075,7 @@ export class World {
   // `yaw` is the direction the camera looks along: the camera looks toward (-sin yaw, -cos yaw).
   updateCamera(dt, follow, scale = 1) {
     const sd = this.reno && this.reno.sides && this.reno.sides[0];
-    const inAnnex = sd && follow.z > -2.5 && follow.z < 8.05 && ((sd[0] && follow.x >= 7.05 && follow.x < 14.9) || (sd[1] && follow.x <= -7.05 && follow.x > -13.9));
+    const inAnnex = sd && follow.z > -2.5 && follow.z < 8.05 && ((sd[0] && follow.x >= 7.05 && follow.x < (this.lounge ? 21.8 : 14.9)) || (sd[1] && follow.x <= -7.05 && follow.x > -13.9));
     const inside = (Math.abs(follow.x) < 7.05 && follow.z > -8.05 && follow.z < 8.1) || inAnnex || follow.y > 0.5;
     this.playerInside = inside;
     this.followY = Math.max(0, follow.y);
@@ -1099,7 +1119,7 @@ export class World {
     d.group.rotation.y = 0; d.swing = 1;          // a little swing when it is turned
   }
   // the drive-thru, made to the owner's blueprint: the lane goes ROUND the restaurant. Cars come off the road on the
-  // right (x 18.8), drive up the right side to the menu board and speaker (1 ORDER), along the service alley behind
+  // right (x 24.1, past the family lounge's plot), drive up the right side to the menu board and speaker (1 ORDER), along the service alley behind
   // the restaurant to the PAY window in the kitchen's back wall (2 PAY), down the left side to the PICK UP window in
   // the left room's wall (3 PICK UP) and out onto the road on the left. The shops on the lots either side go.
   // Two drive-thru staff work it (services.js): a cashier at PAY and one who takes orders on the headset and hands
@@ -1107,10 +1127,10 @@ export class World {
   // Returns the hand-off point, the cars' path and where on it they stop.
   buildDriveThru(animate = false) {
     const S = this.scene, g = new THREE.Group(), V = THREE.Vector3;
-    const RX = 18.8, BZ = -10.0, LX = -15.8, ROADZ = 14.3;
+    const RX = 24.1, BZ = -10.0, LX = -15.8, ROADZ = 14.3;
     // the two shops go (the camera may pass over the lots)
-    for (const shop of [this.townLot, this.townLotLeft]) if (shop) shop.visible = false;
-    const lots = [TOWN && TOWN.lot, TOWN && TOWN.lot_left].filter(Boolean);
+    for (const shop of [this.townRight, this.townLotLeft]) if (shop) shop.visible = false;
+    const lots = TOWN ? [TOWN.lot_left, ...(TOWN.right || [])].filter(Boolean) : [];
     const isLot = b => lots.some(l => Math.abs(b[0] - l[0]) < 0.01 && Math.abs(b[1] - l[1]) < 0.01);
     this.walkSolids = (this.walkSolids || []).filter(b => !isLot(b));
     this.solids = (this.solids || []).filter(b => !isLot(b));
@@ -1145,9 +1165,9 @@ export class World {
     label('2 PAY', 1.6, 0.3, 0, 2.62, -8.27, Math.PI, true);
     label('3 PICK UP', 1.6, 0.3, -14.17, 2.62, 1.7, -Math.PI / 2, true);
     S.add(g); this.driveThru = g;
-    // walking: the right lot is open now (from x 15.5: the strip by the right room's wall stays solid). The left lot
-    // and the alley behind are outside the grid: their shops' boxes are gone from walkSolids above.
-    this.grid.clearRect(15.5, -8.5, 21.85, 8.6);
+    // walking: the lane on the right and the grass behind the lounge are open now. The left lot and the alley behind are
+    // outside the grid: their shops' boxes are gone from walkSolids above.
+    this.grid.clearRect(22.0, -8.5, 25.5, 8.6); this.grid.clearRect(15.5, -8.5, 22.0, -3.0);
     if (animate) for (const o of g.children) { o.scale.setScalar(0.01); this.growIn(o); }
     // the cars' path: the lane's corners, rounded
     const pts = [[60, ROADZ], [RX, ROADZ], [RX, BZ], [LX, BZ], [LX, ROADZ], [-60, ROADZ]].map(([x, z]) => new V(x, 0, z));
@@ -1168,7 +1188,7 @@ export class World {
     return {
       pos: new V(-14.1, 0, 1.7), approach: [pickAt], face: -Math.PI / 2, mic, pay, path: P, ticketFrom: mic.pos,
       stops: [along(new V(RX, 0, -4.0)), along(new V(0, 0, BZ)), along(new V(LX, 0, 1.7))],
-      shot: { pos: new V(3, 24, 26), look: new V(1, 0, -1) },
+      shot: { pos: new V(4, 27, 29), look: new V(4, 0, -1) },
     };
   }  // the delivery shelf inside, right of the door, where finished delivery dishes are put for the rider
   // (Blender: dt_shelf in make_drivethru.py, insulated bags and an order tablet; boxes if the model is missing)
@@ -1350,7 +1370,6 @@ export class World {
   // left room's back wall then (it used to hang in mid air in the opening)
   decorSpot(id) {
     if (id === 'painting' && this.reno && this.reno.sides[0][1]) return DECOR_SPOTS.paintingLeftRoom;
-    if (id === 'rgCenter' && this.tables.some(t => t.family)) return DECOR_SPOTS.rgCenterLounge;
     return DECOR_SPOTS[id];
   }
   placeDecor(id, animate = false, seconds = 3) {
@@ -1468,12 +1487,12 @@ export class World {
       R.sides[0][side] = true; this.setSideWall(side);
       const pd = side === 1 && this.decor && this.decor.painting;     // the painting moves off the wall that opens
       if (pd) { const sp = DECOR_SPOTS.paintingLeftRoom; pd.obj.position.set(...sp.at); pd.obj.rotation.y = sp.ry; pd.spot = sp; }
-      for (const n of D.ground) put(n);
+      for (const n of D.ground) { const m = put(n); if (n === 'ann_walls') this.annexWalls = m; }
       (this.sideCap ??= [])[side] = put(D.cap);
       const tex = tileTexture('#d9c3a0', '#cbb18a', 8); tex.repeat.set(D.w / 3.9, 2.75);
       const fl = new THREE.Mesh(new THREE.PlaneGeometry(D.w, 10.7), new THREE.MeshLambertMaterial({ map: tex }));
       fl.rotation.x = -Math.PI / 2; fl.position.set(D.cx, 0.005, 2.75); fl.receiveShadow = true; S.add(fl); this.sideFloors.push(fl);
-      const ds = DESIGNS[this.design || 0]; if (this.design) { const t2 = tileTexture(...ds.floor, 8); t2.repeat.copy(tex.repeat); fl.material.map = t2; }
+      const ds = DESIGNS[this.design || 0]; if (this.design) { const t2 = tileTexture(...ds.floor, 8); t2.repeat.copy(tex.repeat); fl.material.map = t2; } this.dressFloor(fl);
       const shop = side ? this.nextdoorLeft : this.nextdoor; if (shop) shop.visible = false;
       const nd = TOWN && (side ? TOWN.nextdoor_left : TOWN.nextdoor);
       if (nd) this.walkSolids = (this.walkSolids || TOWN.solids).filter(b => !(Math.abs(b[0] - nd[0]) < 0.01 && Math.abs(b[1] - nd[1]) < 0.01));
@@ -1689,7 +1708,7 @@ export class World {
       if (ext != null) { const cx = X[1]; return { pos: new THREE.Vector3(cx + (ext ? 5 : -5), 11, 5), look: new THREE.Vector3(cx, 0.5, -5.4) }; }
       return { pos: new THREE.Vector3(3.4, 2.45, 2.6), look: new THREE.Vector3(-1.0, 0.9, -5.2) };
     }
-    const { level: k, side } = renoTarget(id), D = side == null ? null : SIDES[side];
+    const { level: k, side } = renoTarget(id), D = id === 'lounge' ? { s: 1, cx: 18.5, scaff: [16.8, 20.2] } : side == null ? null : SIDES[side];
     const xs = D ? D.scaff : [-4.9, -1.2, 2.5, 6.1];
     const z = 9.95;                                           // just in front of the awnings
     const levels = Math.max(2, Math.ceil((k + 1) * FH / 2.4));
@@ -1820,6 +1839,7 @@ export class World {
       if (inBox(ROOM)) return false;                                             // in the room
       const lvl = Math.round(base / FH), sides = this.reno && this.reno.sides && this.reno.sides[lvl];
       if (sides) for (let s = 0; s < 2; s++) if (sides[s] && (inBox(SIDES[s].box) || inBox(SIDES[s].door))) return false;
+      if (lvl === 0 && this.lounge && (inBox(LOUNGE.box) || inBox(LOUNGE.door))) return false;
       return true;                                                               // walls: the camera stays in the room
     }
     return this.solidAt(p);

@@ -37,11 +37,11 @@ async function boot() {
   progress(0.3, 'Loading the world map...');
   const [json, csv, img] = await Promise.all([
     // ?v=2: the fixed file is fetched anew, not from the browser's cache
-    fetch('data/cuisines.json?v=2').then(r => r.json()).then(async cs => {
+    fetch('data/cuisines.json?v=' + (window.WRT_V || 2)).then(r => r.json()).then(async cs => {
       // the dishes unlocked by level: "Name|Method|icon|price|ingredient,ingredient;..." per country
-      const extra = await fetch('data/dishes_extra.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
+      const extra = await fetch('data/dishes_extra.json?v=' + (window.WRT_V || 2)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
       // each country's starter and sweet (courses, asked for by the owner): "starter;sweet", same format
-      const courses = await fetch('data/courses.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
+      const courses = await fetch('data/courses.json?v=' + (window.WRT_V || 2)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
       const PALETTE = ['#f2b179', '#79c4f2', '#f29379', '#a3e07a', '#f2d479', '#c79af2'];
       const MEAT = /beef|lamb|chicken|pork|fish|goat|mutton|veal|duck|shrimp|prawn|octopus|squid|conch|salmon|tuna|reindeer|musk|turkey|oyster|mussels|kingfish|saltfish|sausage|ham|bacon/i;
       for (const c of cs) {

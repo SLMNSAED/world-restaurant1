@@ -104,9 +104,10 @@ export const TUNING = {
       { name: 'Fine dining', icon: '🥂', cost: 700, tip: 0.15 },
     ],
     // outdoor seating (asked for by the owner; new, proposed): two tables with umbrellas on the footpath
-    // the family lounge (asked for by the owner; numbers new, proposed): a table for five on the ground floor where
-    // families come in together, eat their courses together and leave together
-    family: { cost: 600, icon: '👨‍👩‍👧', name: 'Family lounge', about: 'A long table for five on its own rug, with plants and a FAMILY sign. Families of 4 or 5 come in together, eat together and leave together.', chance: 0.4, size: [4, 5], kidScale: 0.72, everySec: 20 },
+    // the family lounge (asked for by the owner; numbers new, proposed): a big room past the right
+    // room (which has to be built first) with four tables for five, where families come in together, eat their courses
+    // together and leave together. extraGuests: how many more guests may be in at once with the lounge
+    family: { cost: 900, icon: '👨‍👩‍👧', name: 'Family lounge', about: 'A big room of its own past the right room: 4 long tables with 5 chairs each, a mural and a play corner. Families of 4 or 5 come in together, eat together and leave together.', extraGuests: 10, chance: 0.6, size: [4, 5], kidScale: 0.72, everySec: 20 },
     patio: { cost: 450, icon: '⛱️', name: 'Outdoor seating', about: 'Two tables with umbrellas and planters on the footpath out front. More seats, and people walking by see your guests.' },
   },
   // kitchen equipment (asked for by the owner; new, proposed prices): each piece makes its steps faster, for you and

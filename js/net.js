@@ -580,7 +580,7 @@ export const Net = {
       if (d.kind === 'decor') { if (W.placeDecor(id, true, TUNING.decor.buildSeconds)) g.decorOwned.push(id); }
       else if (d.kind === 'reno') { if (!g.renoOwned(id)) W.startRenoBuild(id, TUNING.reno.buildSeconds, () => g.raiseReno(id)); }
       else if (d.kind === 'patio') { if (!g.patio) { g.patio = true; g.addPatioTables(); } }
-      else if (d.kind === 'lounge') { if (!g.lounge) { g.lounge = true; W.addFamilyTable(W.tables.length + 1); } }
+      else if (d.kind === 'lounge') { if (!g.lounge) W.startRenoBuild('lounge', TUNING.reno.buildSeconds, () => g.raiseLounge()); }
       else if (d.kind === 'service' && g.services && !g.services[id]) {
         g.services[id] = true; g.svcHandoff(id, id === 'drive' ? W.buildDriveThru(true) : W.buildDeliveryShelf(true));
       }

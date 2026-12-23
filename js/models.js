@@ -28,13 +28,14 @@ export function tinted(base, color) {
   return m;
 }
 
+const VER = window.WRT_V ? '?v=' + window.WRT_V : '';     // see index.html: no old files from the browser's store
 // the walkable square town (town.glb) and its collision boxes (town.json); the older single street is the fallback
 export let TOWN = null;
 export async function loadAllModels() {
   const files = ['kitchen', 'building', 'people', 'town', 'cookware', 'decor', 'furniture', 'drivethru', 'masterkitchen', 'vehicles', 'regions', 'decor2', 'drinkware', 'lounge', 'reviews'];
   const [n, town] = await Promise.all([
     Promise.all(files.map(f => loadModels(`assets/models/${f}.glb`))),
-    fetch('assets/models/town.json').then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch('assets/models/town.json' + VER).then(r => r.ok ? r.json() : null).catch(() => null),
   ]);
   if (town && MODELS.town_ground) TOWN = town;
   else n.push(await loadModels('assets/models/street.glb'));
@@ -43,11 +44,11 @@ export async function loadAllModels() {
 
 export async function loadModels(url) {
   try {
-    let res = await fetch(url).catch(() => null), buf;
+    let res = await fetch(url + VER).catch(() => null), buf;
     if (res && res.ok) buf = await res.arrayBuffer();
     else {
       // the shared online copy cannot serve .glb files, so it carries each model as base64 text in <name>.glb.json
-      res = await fetch(url + '.json');
+      res = await fetch(url + '.json' + VER);
       if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
       const bin = atob((await res.json()).base64);
       buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);

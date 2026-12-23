@@ -64,6 +64,7 @@ export class Game {
     // sides[level] = [right, left]; older saves had only `annex` (the right room) and floors without their sides
     const sides = [0, 1, 2].map(k => [0, 1].map(j => !!(s.sides && s.sides[k] && s.sides[k][j])));
     if (s.annex) sides[0][0] = true;
+    if (s.lounge) sides[0][0] = true;                        // saves from when the lounge was one table: its room is past the right room, so they get that room too
     const floors = Math.min(2, s.floors || 0);
     if (floors) sides[0][0] = sides[0][1] = true;            // older saves: floor 2 came straight after the right room
     this.reno = { floors, sides, kitchen: Math.max(s.kitchen ? 1 : 0, Math.min(5, s.kitchenTier || 0)) };
@@ -77,7 +78,7 @@ export class Game {
     for (const slot of this.renoSlots()) world.addTable(slot, world.tables.length + 1);
     if (this.patio) this.addPatioTables();
     this.lounge = !!s.lounge;
-    if (this.lounge) world.addFamilyTable(world.tables.length + 1);
+    if (this.lounge) world.addFamilyTables();
     this.familyT = 0;
     for (const id of this.equipOwned) world.placeEquipment(T.equipment.find(e => e.id === id));
     this.decorOwned = (s.decor || []).filter(id => T.decor.items.some(d => d.id === id));
@@ -289,7 +290,7 @@ export class Game {
   spawnGuest(forceSeat = null, kid = false) {
     const free = this.freeSeats.filter(s => !s.table.family);       // the lounge table is kept for families
     if (!forceSeat && !free.length) return null;
-    const most = T.guests.maxGuests + T.reno.extraGuests * this.renoParts();
+    const most = this.guestCap();
     if (!forceSeat && this.guests.filter(g => g.state !== 'leave').length >= most) return null;
     // prefer an empty table so guests do not crowd one table while another is free
     const empty = free.filter(s => s.table.seats.every(x => !x.guest && !x.dirty));
@@ -670,10 +671,10 @@ export class Game {
       this.familyT -= dt;
       if (this.familyT <= 0) {
         this.familyT = T.shop.family.everySec;
-        const most = T.guests.maxGuests + T.reno.extraGuests * this.renoParts();
+        const most = this.guestCap();
         if (Math.random() < T.shop.family.chance && this.guests.filter(g => g.state !== 'leave').length <= most - 2 && this.spawnFamily()) {
-          this.ui.toast('A family is here for the lounge table!', 'info');
-          this.familyT = T.shop.family.everySec * 2;
+          this.ui.toast('A family is here for the family lounge!', 'info');
+          this.familyT = T.shop.family.everySec * 1.5;
         }
       }
     }
@@ -1268,6 +1269,7 @@ export class Game {
   }
   // how many parts of the bigger restaurant are built (each lets more guests in at once)
   renoParts() { return this.reno.floors + this.reno.sides.flat().filter(Boolean).length; }
+  guestCap() { return T.guests.maxGuests + T.reno.extraGuests * this.renoParts() + (this.lounge ? T.shop.family.extraGuests : 0); }
   // the bigger kitchen: the world builds it, and its islands' stations become stations here
   bigKitchen() {
     for (const def of this.world.applyKitchen(this.reno.kitchen)) {
@@ -1323,21 +1325,22 @@ export class Game {
     this.ui.toast(`Outdoor seating is open: ${LAYOUT.patioSlots.length} tables out front!`, 'money'); Sound.play('level'); this.save();
   }
   buyLounge() {
-    const p = T.shop.family; if (this.lounge) return;
+    const p = T.shop.family; if (this.lounge || this.building) return;
+    if (!this.renoOwned('annex')) { this.ui.toast(`Build ${T.reno.items.find(r => r.id === 'annex').name} first: the lounge is the next room.`, 'info'); return; }
     if (this.cash < p.cost) { this.ui.toast(`Not enough cash: the family lounge costs $${p.cost}, you have $${this.cash}.`, 'loss'); return; }
-    if (this.building) return;
-    this.spend(p.cost, 'upgrade'); this.lounge = true; this.world.addFamilyTable(this.world.tables.length + 1);
+    this.spend(p.cost, 'upgrade');
     this.ui.closePanel();
-    const THREEv = this.world.camera.position.constructor, F = LAYOUT.family;
-    this.world.cinematic = { pos: new THREEv(F.x - 3.0, 2.8, F.z + 4.0), look: new THREEv(F.x + 0.2, 0.7, F.z) };
-    this.building = { t: 2.6, item: { name: p.name }, lounge: true };
-    this.familyT = 6;                                        // the first family comes soon
-    this.ui.toast('The family lounge is open: families of 4 or 5 now come in together and sit at the long table!', 'money'); Sound.play('level'); this.save();
+    this.world.cinematic = this.world.startRenoBuild('lounge', T.reno.buildSeconds, () => { this.raiseLounge(); this.save(); });
+    this.building = { t: T.reno.buildSeconds + 0.8, item: { id: 'lounge', name: p.name }, lounge: true };
+    Sound.play('click');
   }
-  // a family: 4 or 5 guests (two of them children) walk in together and take the lounge table
+  // the room and its tables appear (also in a friend's copy, see playBuild in net.js)
+  raiseLounge() { this.lounge = true; this.world.addFamilyTables(); this.familyT = 6; }      // the first family comes soon
+  // a family: 4 or 5 guests (two of them children) walk in together and take a free table in the lounge
   spawnFamily() {
-    const t = this.world.tables.find(x => x.family);
-    if (!t || !t.seats.every(s => !s.guest && !s.dirty)) return null;
+    const free = this.world.tables.filter(x => x.family && x.seats.every(s => !s.guest && !s.dirty));
+    if (!free.length) return null;
+    const t = pick(free);
     const F = T.shop.family, n = Math.min(t.seats.length, Math.round(rand(F.size[0] - 0.49, F.size[1] + 0.49)));
     const fam = { members: [] };
     for (let i = 0; i < n; i++) {
@@ -1382,8 +1385,9 @@ export class Game {
     if (b.t <= 0) {
       this.building = null; this.world.cinematic = null;
       const n = this.decorOwned.length;
-      if (b.patio || b.lounge) return;                       // (its message came when it was bought)
-      if (b.service) this.ui.toast(b.item.id === 'drive' ? 'The drive-thru is open! Cars drive round the restaurant: they order at the speaker (1 ORDER), pay at the back (2 PAY) and get their food at the left room window (3 PICK UP). Your 2 drive-thru staff work it.' : 'Delivery is on! Phone orders come in as tickets: put the finished dish on the DELIVERY shelf by the door.', 'money');
+      if (b.patio) return;                                   // (its message came when it was bought)
+      if (b.lounge) this.ui.toast(`The family lounge is open: a big room with ${LAYOUT.family.slots.length} long tables. Families of 4 or 5 come in together!`, 'money');
+      else if (b.service) this.ui.toast(b.item.id === 'drive' ? 'The drive-thru is open! Cars drive round the restaurant: they order at the speaker (1 ORDER), pay at the back (2 PAY) and get their food at the left room window (3 PICK UP). Your 2 drive-thru staff work it.' : 'Delivery is on! Phone orders come in as tickets: put the finished dish on the DELIVERY shelf by the door.', 'money');
       else if (b.reno && b.item.id === 'kitchen') this.ui.toast('The bigger kitchen is ready: a second prep table and a second stove are on the new island!', 'money');
       else if (b.reno && b.item.id === 'kitchen2') this.ui.toast('Kitchen upgrade 2 is ready: a second fryer and a second grill are on the new island!', 'money');
       else if (b.reno && (b.item.id === 'kitchen4' || b.item.id === 'kitchen5')) this.ui.toast(`${b.item.name} is ready: 3 new stations, and you can hire 2 more chefs!`, 'money');
