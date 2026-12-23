@@ -25,6 +25,8 @@ function buildGoals(first) {
     tier: { text: n => `Table settings: ${tiers[n - 1]} (Shop)`, at: [[1, 8], [2, 15], [3, 24]] },
     patio: { text: () => 'Open the outdoor seating (Shop)', at: [[1, 13]] },
     equip: { text: n => n === 1 ? 'Buy kitchen equipment (Shop)' : `Own ${n} pieces of kitchen equipment`, at: [[1, 6], [2, 9], [3, 12], [4, 15], [5, 18]] },
+    five: { text: n => n === 1 ? 'Get a 5-star review' : `Get ${fmt(n)} five-star reviews`, at: [[1, 3], [10, 8], [25, 14], [50, 21], [100, 29], [250, 41], [500, 51]] },
+    rating: { text: n => `Reach ${n} stars (from 10 reviews)`, at: [[4, 7], [4.5, 13], [4.8, 23]] },
     services: { text: n => n === 1 ? 'Open delivery or the drive-thru (Shop)' : 'Run both delivery and the drive-thru', at: [[1, 22], [2, 30]] },
   };
   const taken = new Set(first.map(g => g.kind + ':' + g.n));
@@ -218,6 +220,12 @@ export const TUNING = {
   // the walking joystick (fix for "movement on mobile is not right"; new, proposed): straightDeg = a thumb this close to
   // straight up / down / left / right walks exactly straight; fullAt = how far to push for full speed (1 = the rim);
   // camSwing = how fast the camera swings in behind the chef while walking (the keyboard uses 1.6)
+  // star rating and reviews (asked for by the owner; all numbers new, proposed). waitSteps: a guest who used up more than
+  // this share of their patience takes one star off for each step passed; burntMax: at most this many stars off for
+  // burnt dishes; remember: the rating is the average of the last so many reviews; show: reviews kept to read;
+  // arrivalPerStar: each star above `neutral` makes the time between guests this much shorter (below: longer), once
+  // there are minReviews reviews
+  reviews: { waitSteps: [0.45, 0.65, 0.85], burntMax: 2, remember: 30, show: 12, minReviews: 5, neutral: 3.5, arrivalPerStar: 0.13, milestones: [4, 4.5, 4.8] },
   mobile: { lookSpeed: 1.0, straightDeg: 14, fullAt: 0.8, camSwing: 0.6 },
   // playing with friends (asked for by the owner: one player hosts, at most 5 in a restaurant including the host;
   // the host may set a lower limit, never a higher one). Everyone works in the host's restaurant with the host's

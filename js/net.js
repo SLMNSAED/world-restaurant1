@@ -35,7 +35,7 @@ const SHOP_CALLS = ['addStaff', 'hireForeignChef', 'buyTable', 'buyTableTier', '
 const HOST_CALLS = ['skipTutorial'];                          // the host's own lesson (a friend has one of their own)
 const FREE_CALLS = ['rename', 'setHours', 'startNextDay'];
 const HOST_TARGETS = [];                                      // (none now: every player may use the signs)
-const LOCAL_TARGETS = ['hoursBoard', 'nameSign'];             // these open a panel on the friend's own screen
+const LOCAL_TARGETS = ['hoursBoard', 'nameSign', 'reviewBoard'];             // these open a panel on the friend's own screen
 // what in the save changes the building itself: when one of these changes, friends build the restaurant again
 const WORLD_KEYS = ['tables', 'tableTier', 'patio', 'lounge', 'equipment', 'decor', 'sides', 'floors', 'kitchenTier', 'design', 'services', 'foreign', 'waiters', 'chefs'];
 const r2 = v => Math.round(v * 100) / 100;
@@ -310,7 +310,7 @@ export const Net = {
     const net = this, real = this.ui;
     const own = {
       toast(msg, kind) { if (kind === 'money' || kind === 'level' || kind === 'loss') real.toast(msg, kind); else net.send(c, { t: 'toast', msg, kind }); },
-      openPanel(kind) { if (kind === 'hours') net.send(c, { t: 'open', k: 'hours' }); else net.send(c, { t: 'toast', msg: ONLY_HOST, kind: 'info' }); },
+      openPanel(kind) { if (kind === 'hours' || kind === 'reviews') net.send(c, { t: 'open', k: kind }); else net.send(c, { t: 'toast', msg: ONLY_HOST, kind: 'info' }); },
       openRename() { net.send(c, { t: 'open', k: 'rename' }); },
       closePanel() { net.send(c, { t: 'close' }); },
       vibrate() { },
@@ -394,6 +394,7 @@ export const Net = {
       cash: g.cash, revenue: g.revenue, expenses: g.expenses, upgrades: g.upgrades, level: g.level, xp: g.xp,
       clock: Math.round(g.clock), day: g.day, hours: g.hours, signOpen: g.signOpen, name: g.name,
       served: g.servedCount, lost: g.lostCount, pending: g.pendingNextDay, tut: g.tutorialDone, goals: [...g.goalsDone],
+      stars: g.stars, reviews: g.reviews, rc: g.reviewCount, five: g.fiveStars,
       orders: open, max: this.max, shop: this.allowShop, np: this.clients.size + 1,
     };
   },
@@ -525,7 +526,7 @@ export const Net = {
     if (d.t === 'toast') { this.ui.toast(String(d.msg).slice(0, 200), d.kind); if (d.kind === 'money') Sound.play('cash'); return; }
     if (d.t === 'close') { this.ui.closePanel(); return; }
     const g = this.mirror && this.mirror.g;
-    if (d.t === 'open' && g) { if (d.k === 'hours') this.ui.openPanel('hours', g); else if (d.k === 'rename') this.ui.openRename(g); return; }
+    if (d.t === 'open' && g) { if (d.k === 'hours' || d.k === 'reviews') this.ui.openPanel(d.k, g); else if (d.k === 'rename') this.ui.openRename(g); return; }
     if (d.t === 'dayEnd' && g) {
       g.lastReport = d.r; g.pendingNextDay = true;
       const report = () => { if (g.pendingNextDay && this.role === 'client') { this.ui.openPanel('day', g); Sound.play(d.r && d.r.profit >= 0 ? 'level' : 'click'); } };
@@ -619,6 +620,7 @@ export const Net = {
     Object.assign(g, { cash: h.cash, revenue: h.revenue, expenses: h.expenses, upgrades: h.upgrades, level: h.level, xp: h.xp, clock: h.clock, day: h.day,
       servedCount: h.served, lostCount: h.lost, pendingNextDay: h.pending, tutorialDone: h.tut, orders: h.orders || [] });
     g.goalsDone = new Set(h.goals || []);
+    if (fresh || h.rc !== g.reviewCount) { g.stars = h.stars || []; g.reviews = h.reviews || []; g.reviewCount = h.rc || 0; g.fiveStars = h.five || 0; g.showRating(); }
     const ui = this.ui;
     if (!h.pending && ui.panelOpen && ui.panelKind === 'day') ui.closePanel();     // someone started the next day
     if (ui.panelOpen && ui.panelKind === 'settings' && (this.lastNp !== h.np || this.lastShop !== h.shop)) ui.renderPanel();

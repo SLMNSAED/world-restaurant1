@@ -4,6 +4,7 @@ import { Sound } from './sound.js';
 import * as THREE from './vendor/three.module.min.js';
 import { LOOK_KEYS, LOOK_LABEL } from './looks.js';
 import { REGION_NAMES } from './world.js';
+import { starRow } from './reviews.js';
 
 const $ = id => document.getElementById(id);
 export const clockText = min => { const m = Math.floor(min) % (24 * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
@@ -156,6 +157,7 @@ export class UI {
     this.onPanelChange = () => {};
     document.body.classList.add('input-' + this.inputMode);
     $('stats').onclick = () => { this.statsOpen = !this.statsOpen; Sound.play('click'); };
+    $('rate').onclick = () => { if (this.liveGame) this.openPanel('reviews', this.liveGame); };
     $('panel-close').onclick = () => this.closePanel();
     $('panel').addEventListener('pointerdown', e => { if (e.target.id === 'panel') this.closePanel(); });
   }
@@ -198,6 +200,14 @@ export class UI {
 
   // ---------------------------------------------------------------- per-frame HUD
   update(game, info) {
+    this.liveGame = game;
+    const rk = game.reviewCount ? game.rating.toFixed(1) + '|' + game.reviewCount : 'new';
+    if (rk !== this.rateKey) {
+      this.rateKey = rk;
+      $('rate-n').textContent = game.reviewCount ? game.rating.toFixed(1) : 'New';
+      $('rate-c').textContent = game.reviewCount ? `${game.reviewCount} review${game.reviewCount > 1 ? 's' : ''}` : 'No reviews';
+      if (this.panelOpen && this.panelKind === 'reviews') this.renderPanel();
+    }
     $('st-cash').textContent = '$' + game.cash;
     $('st-lvl').textContent = 'Lv ' + game.level;
     $('st-xp').style.width = Math.round(game.xp / game.xpForNext * 100) + '%';
@@ -259,7 +269,7 @@ export class UI {
   // ---------------------------------------------------------------- panels (the game pauses while one is open)
   openPanel(kind, game) {
     this.panelKind = kind; this.game = game;
-    $('panel-title').textContent = { menu: 'Menu and profit', staff: 'Staff', shop: 'Shop', settings: 'Settings', hours: 'Opening hours', day: `Day ${game && game.lastReport ? game.lastReport.day : game ? game.day : ''} is over` }[kind];
+    $('panel-title').textContent = { menu: 'Menu and profit', staff: 'Staff', shop: 'Shop', settings: 'Settings', hours: 'Opening hours', reviews: 'Guest reviews', day: `Day ${game && game.lastReport ? game.lastReport.day : game ? game.day : ''} is over` }[kind];
     $('panel').querySelector('.panel').classList.toggle('report', kind === 'day');
     this.renderPanel();
     $('panel').hidden = false; this.panelOpen = true; this.onPanelChange(true);
@@ -477,6 +487,16 @@ export class UI {
         if (b.dataset.h === 'open') g.setHours(h.open + d, h.close); else g.setHours(h.open, h.close + d);
         Sound.play('click'); this.renderPanel();
       });
+    } else if (this.panelKind === 'reviews') {
+      const V = T.reviews, n = g.stars.length, enough = n >= V.minReviews;
+      const bars = [5, 4, 3, 2, 1].map(s => { const k = g.stars.filter(x => x === s).length; return `<div class="rv-bar"><span>${s} ★</span><div><i style="width:${n ? Math.round(k / n * 100) : 0}%"></i></div><small>${k}</small></div>`; }).join('');
+      const pct = Math.round((1 / g.ratingRush() - 1) * 100);
+      const effect = !enough ? `After ${V.minReviews} reviews your stars decide how many guests come.` : pct > 0 ? `<span class="good">Your stars bring about ${pct}% more guests.</span>` : pct < 0 ? `<span class="bad">Your stars keep about ${-pct}% of the guests away.</span>` : 'Your stars bring the usual number of guests.';
+      body.innerHTML = `<div class="rv-top"><div class="rv-avg"><b>${n ? g.rating.toFixed(1) : '-'}</b>${starRow(g.rating)}<small>${g.reviewCount} review${g.reviewCount === 1 ? '' : 's'}</small></div><div class="rv-bars">${bars}</div></div>
+        <p class="muted">${effect} The rating counts your last ${V.remember} reviews.</p>` +
+        (g.reviews.length ? g.reviews.map(r => `<div class="list-item rv"><div class="grow"><b>${esc(r.n)}</b> ${starRow(r.s)}<small>${esc(r.t)}</small></div><span class="muted">Day ${+r.d || 1}</span></div>`).join('')
+          : '<p class="muted">No reviews yet. Every guest writes one when they leave.</p>') +
+        '<p class="muted">For 5 stars: be quick with the menu, the order and every course, and do not burn the food.</p>';
     } else if (this.panelKind === 'day') {
       const r = g.lastReport, sign = v => (v < 0 ? '-$' : '$') + Math.abs(v);
       const verdict = r.profit > 0 ? `<div class="verdict good">You earned more than you spent: <b>${sign(r.profit)} profit</b></div>`
@@ -489,6 +509,7 @@ export class UI {
         <tr class="sum"><td>Profit for the day</td><td class="${r.profit < 0 ? 'bad' : 'good'}">${sign(r.profit)}</td></tr>
         <tr><td>Guests served</td><td>${r.served}</td></tr>
         <tr><td>Guests who left unhappy</td><td>${r.lost}</td></tr>
+        <tr><td>New reviews today</td><td>${r.reviews ? `${r.reviews} (average ${(r.starSum / r.reviews).toFixed(1)} ★)` : 'None'}</td></tr>
         <tr><td>Cash at the start of the day</td><td>$${r.cashStart}</td></tr>
         <tr><td>Cash now</td><td><b>$${r.cashEnd}</b></td></tr></table>
         <button class="btn primary wide" id="next-day">Start day ${r.day + 1}</button>`;

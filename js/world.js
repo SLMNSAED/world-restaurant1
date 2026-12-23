@@ -289,6 +289,11 @@ export const ringColor = k => k > 0.5 ? '#3fbf5a' : k > 0.25 ? '#f2c230' : '#e54
 export function drawBubble(c, s, kind, dish, ring) {
   const { cx, cy, r } = bubbleBase(c, s, ring, ringColor(ring ?? 1));
   c.save();
+  if (/^stars/.test(kind)) {   // the stars a guest gave on the way out
+    const n = +kind.slice(5); c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = n >= 4 ? '#f2a900' : n === 3 ? '#b08a3a' : '#e5483b';
+    c.font = `bold ${Math.round(r * 1.05)}px sans-serif`; c.fillText(n + '\u2605', cx, cy + 3);
+  }
   switch (kind) {
     case 'menu': // a menu card
       c.fillStyle = '#b5452c'; c.fillRect(cx - r * 0.45, cy - r * 0.6, r * 0.9, r * 1.15);
@@ -759,11 +764,30 @@ export class World {
       G.blockRect(2.7, 9.15, 3.5, 9.75);
       this.props.push({ type: 'hoursBoard', approach: [new THREE.Vector3(3.1, 0, 10.35), new THREE.Vector3(2.1, 0, 9.4)] });
     }
+    {   // the star rating board, left of the door (Blender: make_reviews.py): five stars on top, the number and the newest review
+      const g = getModel('rev_board') || new THREE.Group(), tex = new THREE.CanvasTexture(document.createElement('canvas'));
+      tex.image.width = 512; tex.image.height = 456; tex.colorSpace = THREE.SRGBColorSpace;
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(1.24, 1.1), new THREE.MeshBasicMaterial({ map: tex }));
+      face.position.set(0, 1.4, 0.046); g.add(face); this.region && this.accentTo(g, accent);
+      const grey = new THREE.MeshLambertMaterial({ color: '#5d5148' }), gold = new THREE.MeshBasicMaterial({ color: '#ffc53d' }), stars = [];
+      for (let i = 0; i < 5; i++) {
+        const s = getModel('rev_star'), h = getModel('rev_half'); if (!s || !h) break;
+        h.traverse(m => { if (m.isMesh) m.material = gold; });
+        for (const o of [s, h]) { o.position.set((i - 2) * 0.25, 2.12, 0.05); o.scale.setScalar(1.1); g.add(o); }
+        stars.push({ s, h });
+      }
+      texturize(g, { FtWalnut: { tex: 'dark_wood', tile: 0.7, color: '#a5806a' }, FtOak: { tex: 'fine_grained_wood', tile: 0.8, color: '#d9b48c' } });
+      g.position.set(-1.62, 0, 8.68); g.scale.setScalar(0.64); S.add(g);
+      this.reviewBoard = { group: g, face, tex, stars, grey, gold }; this.setRating(0, 0, null);
+      G.blockRect(-2.0, 8.5, -1.2, 8.95);
+      this.props.push({ type: 'reviewBoard', approach: [new THREE.Vector3(-1.62, 0, 9.4)] });
+    }
     this.props.push({ type: 'nameSign', approach: [new THREE.Vector3(-1.2, 0, 10.6)] });
     // phones: tap the name sign, the window card or the hours board to use them (asked for by the owner: tap the sign
     // to rename). Each carries where the chef stands to use it; the name sign works from anywhere.
     for (const pr of this.props) {
       const meshes = pr.type === 'nameSign' ? [sign] : pr.type === 'doorSign' ? this.doorSign.group.children.slice(0, 2)
+        : pr.type === 'reviewBoard' ? [this.reviewBoard.face]
         : pr.type === 'hoursBoard' ? this.hoursBoard.group.children.filter(o => o.geometry && o.geometry.type === 'PlaneGeometry') : [];
       for (const m of meshes) { m.userData.target = { type: pr.type, approach: pr.approach }; this.pickables.push(m); }
     }
@@ -1282,6 +1306,28 @@ export class World {
     const w = REGION_SPOTS.wall; put(`rg_${r}_wall`, ...w.at, w.ry);
   }
   growIn(g) { (this.growing ??= []).push({ g, t: 0 }); }
+  accentTo(g, color) { g.traverse(m => { if (m.isMesh && /^Accent/.test(m.material.name)) { m.material = m.material.clone(); m.material.color.set(color); } }); }
+  // the star board by the door: the average, how many reviews, and what the last guest wrote
+  setRating(avg, count, last) {
+    const B = this.reviewBoard; if (!B) return;
+    B.stars.forEach(({ s, h }, i) => {
+      const full = count && avg >= i + 0.75, half = count && !full && avg >= i + 0.25;
+      s.traverse(m => { if (m.isMesh) m.material = full ? B.gold : B.grey; }); h.visible = !!half;
+    });
+    const c = B.tex.image, x = c.getContext('2d'), W = c.width;
+    x.fillStyle = '#23302b'; x.fillRect(0, 0, W, c.height);
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#ffd45e';
+    x.font = 'bold 150px Arial, sans-serif'; x.fillText(count ? avg.toFixed(1) : 'NEW', W / 2, 105);
+    x.fillStyle = '#e9efe9'; x.font = 'bold 40px Arial, sans-serif';
+    x.fillText(count ? `${count} review${count > 1 ? 's' : ''}` : 'No reviews yet', W / 2, 212);
+    if (last) {
+      x.fillStyle = '#b9c9bf'; x.font = 'italic 34px Georgia, serif';
+      const lines = ['']; for (const w of `"${last.t}"`.split(' ')) { const t = lines[lines.length - 1] + (lines[lines.length - 1] ? ' ' : '') + w; if (x.measureText(t).width > W - 50 && lines[lines.length - 1]) lines.push(w); else lines[lines.length - 1] = t; }
+      lines.slice(0, 3).forEach((l, i) => x.fillText(l, W / 2, 284 + i * 42));
+      x.font = 'bold 30px Arial, sans-serif'; x.fillStyle = '#ffd45e'; x.fillText('- ' + last.n, W / 2, 292 + Math.min(3, lines.length) * 42);
+    }
+    B.tex.needsUpdate = true;
+  }
   setHoursBoard(open, close) { if (this.hoursBoard) hoursTexture(open, close, this.hoursBoard.tex); }
   setName(name) {
     if (!this.signMat) return;

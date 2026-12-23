@@ -10,6 +10,7 @@ import { Sound } from './sound.js';
 import { installServices } from './services.js';
 import { installLooks } from './looks.js';
 import { netModel } from './netparts.js';
+import { installReviews } from './reviews.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -47,6 +48,7 @@ export class Game {
     this.hours = s.hours || { open: T.day.openHour, close: T.day.closeHour };
     this.clock = s.clock ?? this.hours.open * 60 - T.day.prepMinutes;     // minutes since midnight
     this.signOpen = s.signOpen ?? false;
+    this.initReviews(s);
     this.dayStart = s.dayStart || this.snapshot();
     this.pendingNextDay = false;
 
@@ -86,6 +88,7 @@ export class Game {
     if (this.reno.kitchen) this.bigKitchen();
     world.setDoorSign(this.signOpen); if (world.doorSign) world.doorSign.swing = 0;
     world.setHoursBoard(this.hours.open, this.hours.close);
+    this.showRating();
     this.walkers = [];
     this.spawnWalkers();
 
@@ -253,6 +256,8 @@ export class Game {
       case 'tier': return this.tableTier || 0;
       case 'patio': return this.patio ? 1 : 0;
       case 'equip': return (this.equipOwned || []).length;
+      case 'five': return this.fiveStars || 0;
+      case 'rating': return this.stars && this.reviewCount >= 10 ? Math.floor(this.rating * 10 + 0.001) / 10 : 0;
       case 'services': return this.services ? Object.values(this.services).filter(Boolean).length : 0;
     }
     return 0;
@@ -346,6 +351,7 @@ export class Game {
 
   giveMenu(g) {
     if (g.state !== 'waitMenu') return false;
+    this.noteWait(g);
     this.setGuestState(g, 'choosing'); g.chooseTime = rand(...T.guests.chooseTime);
     Sound.play('pop');
     return true;
@@ -356,6 +362,7 @@ export class Game {
     if (g.state !== 'waitOrder') return false;
     const order = { id: this.nextOrder++, dish: g.dish, guest: g, seat: g.seat, table: g.seat.table, steps: stepsFor(g.dish), stepIdx: 0, status: 'queued', burnt: false, claimed: null, ingredientsPaid: 0, ticket: 'writing' };
     this.orders.push(order); g.order = order;
+    this.noteWait(g);
     this.setGuestState(g, 'waitFood');
     const who = writer || this.player;
     this.writers.push({ who, order, t: 0 });
@@ -402,7 +409,7 @@ export class Game {
   serve(g, order) {
     if (g.virtual) return this.serveVirtual(g, order);
     if (g.state !== 'waitFood' || g.order !== order) return false;
-    order.status = 'served';
+    order.status = 'served'; this.noteWait(g);
     // a drink is picked up and sipped (asked for by the owner: they used to "eat" it with a fork)
     const drink = lookFor(order.dish).form === 'drink';
     this.setGuestState(g, 'eating'); g.eatTime = rand(...(drink ? T.courses.drinkTime : T.guests.eatTime));
@@ -515,6 +522,7 @@ export class Game {
       g.bubble.draw('angry', (c, s) => drawBubble(c, s, 'angry', null, null), ['bubble', 'angry', null, null]);
       if (g.billDishes) this.leaveBill(g);      // a guest who gives up after some courses still pays for what they ate
     }
+    this.leaveReview(g, reasonKey);
     g.seat.guest = null;
     if (g.seated) { g.pos.copy(g.seat.approach); g.seated = false; }
     this.setGuestState(g, 'leave');
@@ -569,7 +577,11 @@ export class Game {
       const lim = this.patienceLimit(g), ring = lim ? Math.max(0, 1 - g.t / lim) : null;
       const kind = { waitMenu: 'menu', choosing: 'dots', waitOrder: 'order', waitFood: 'food' }[g.state];
       g.bubble.sprite.position.set(g.pos.x, g.pos.y + (g.seated ? 2.35 : 2.6) * Math.min(1, g.obj.scale.y + 0.15), g.pos.z);
-      if (g.state === 'leave') { g.bubble.visible = g.bubble.key === 'angry' && g.t < 2; }
+      if (g.state === 'leave') {                             // on the way out: angry (if they were), then the stars they gave
+        const angry = g.bubble.key === 'angry';
+        if (g.starsGiven && (!angry || g.t > 1.6)) { const k = 'stars' + g.starsGiven; g.bubble.draw(k, (c, s) => drawBubble(c, s, k, null, null), ['bubble', k, null, null]); }
+        g.bubble.visible = (angry || !!g.starsGiven) && g.t < 5;
+      }
       else if (kind) {
         g.bubble.visible = true;
         const q = ring == null ? '' : Math.round(ring * 40);
@@ -581,7 +593,7 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- the working day
-  snapshot() { return { revenue: this.revenue, expenses: this.expenses, upgrades: this.upgrades, served: this.servedCount, lost: this.lostCount, cash: this.cash }; }
+  snapshot() { return { revenue: this.revenue, expenses: this.expenses, upgrades: this.upgrades, served: this.servedCount, lost: this.lostCount, cash: this.cash, reviews: this.reviewCount, starSum: this.starSum }; }
   get isOpenNow() { return this.signOpen && this.clock >= this.hours.open * 60 && this.clock < this.hours.close * 60; }
   static clockText(min) { const m = Math.floor(min) % (24 * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
 
@@ -627,6 +639,7 @@ export class Game {
     const a = this.dayStart, r = {
       day: this.day, revenue: this.revenue - a.revenue, ingredients: this.expenses - a.expenses, purchases: this.upgrades - a.upgrades,
       served: this.servedCount - a.served, lost: this.lostCount - a.lost, cashStart: a.cash, cashEnd: this.cash,
+      reviews: this.reviewCount - (a.reviews || 0), starSum: this.starSum - (a.starSum || 0), rating: this.rating,
     };
     r.spent = r.ingredients + r.purchases; r.profit = r.revenue - r.spent;
     this.lastReport = r; this.pendingNextDay = true;
@@ -667,7 +680,7 @@ export class Game {
     this.spawnTimer -= dt;
     if (this.spawnTimer > 0) return;
     const g = this.spawnGuest();
-    if (g) this.spawnTimer = rand(...T.guests.spawnInterval) * (this.soloAssist ? T.solo.arrivalMultiplier : 1) * this.waiterRush();
+    if (g) this.spawnTimer = rand(...T.guests.spawnInterval) * (this.soloAssist ? T.solo.arrivalMultiplier : 1) * this.waiterRush() * this.ratingRush();
     else this.spawnTimer = 2;   // no free seat: no guest is sent (nobody is turned away at the door), look again soon
   }
 
@@ -931,6 +944,7 @@ export class Game {
     }
     if (target.type === 'doorSign') return this.signOpen ? 'Turn the sign to CLOSED' : 'Turn the sign to OPEN';
     if (target.type === 'hoursBoard') return 'Set opening hours';
+    if (target.type === 'reviewBoard') return 'Read your reviews';
     if (target.type === 'nameSign') return 'Rename your restaurant';
     if (target.type === 'driveMic') return this.carAt && this.carAt(0) ? "Take the car's order (microphone)" : null;
     if (target.type === 'drivePay') { const v = this.carAt && this.carAt(1); return v && v.g ? `Take $${v.g.order.dish.price} from the car` : null; }
@@ -950,6 +964,7 @@ export class Game {
       this.setSign(!this.signOpen); return;
     }
     if (target.type === 'hoursBoard') { this.ui.openPanel('hours', this); return; }
+    if (target.type === 'reviewBoard') { this.ui.openPanel('reviews', this); return; }
     if (target.type === 'nameSign') { this.ui.openRename(this); return; }
     if (target.type === 'driveMic') { if (!this.driveTakeOrder()) this.ui.toast('No car at the speaker right now.', 'info'); return; }
     if (target.type === 'drivePay') { if (!this.driveTakePay()) this.ui.toast('No car waiting to pay right now.', 'info'); return; }
@@ -1527,6 +1542,7 @@ export class Game {
       level: this.level, xp: this.xp, tables: this.tablesOwned, waiters: this.staff.filter(s => s.role === 'waiter').length,
       chefs: this.staff.filter(s => s.role === 'chef' && !s.country).length, foreign: this.foreign || [], services: this.services, design: this.design, looks: this.looks, tutorialDone: this.tutorialDone, created: this.created,
       served: this.servedCount, lost: this.lostCount, tipsShown: [...this.tipsShown], goalsDone: [...this.goalsDone], goalsV: 2, playTime: this.playTime,
+      stars: this.stars, reviews: this.reviews, reviewCount: this.reviewCount, starSum: this.starSum, fiveStars: this.fiveStars,
       day: this.day, clock: Math.round(this.clock), hours: this.hours, signOpen: this.signOpen, dayStart: this.dayStart,
       decor: this.decorOwned, tableTier: this.tableTier, patio: this.patio, lounge: this.lounge, equipment: this.equipOwned, annex:this.reno.sides[0][0], sides: this.reno.sides, floors: this.reno.floors, kitchen: this.reno.kitchen > 0, kitchenTier: this.reno.kitchen,
     });
@@ -1552,3 +1568,4 @@ export function accentFor(cuisine) {
 
 installServices(Game);
 installLooks(Game);
+installReviews(Game);
