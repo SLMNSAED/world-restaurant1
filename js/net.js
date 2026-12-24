@@ -60,7 +60,9 @@ function loadPeer() {
 }
 function openPeer(Peer, id) {
   return new Promise((res, rej) => {
-    const p = id ? new Peer(id, { debug: 0 }) : new Peer({ debug: 0 });
+    // (PeerJS's own relay servers no longer exist, so the list is ours: TUNING.net.ice)
+    const opt = { debug: 0, config: { iceServers: T.ice } };
+    const p = id ? new Peer(id, opt) : new Peer(opt);
     let done = false;                         // (the time-out must not close a connection that did open)
     const fail = e => { if (done) return; done = true; p.off('open', ok); p.destroy(); rej(e); };
     const ok = () => { if (done) return; done = true; p.off('error', fail); p.on('error', e => Net.peerError(e)); res(p); };
@@ -74,6 +76,7 @@ export function netErrorText(e) {
   if (t === 'load') return 'Could not load the multiplayer part. Check the internet connection. (Playing with friends does not work inside the claude.ai preview.)';
   if (t === 'network' || t === 'server-error' || t === 'socket-error') return 'Could not reach the multiplayer server. Check the internet connection and try again. (Some game sites block it.)';
   if (t === 'peer-unavailable') return 'No game found with that code. Check the code, and that your friend is still hosting.';
+  if (t === 'blocked') return 'The code is right, but the two internet connections could not reach each other. Both of you: keep the game open on the screen and try again, use the same Wi-Fi, or try a phone hotspot. School and office networks often block this.';
   if (t === 'full') return 'That restaurant is full.';
   if (t === 'browser-incompatible') return 'This browser cannot play with friends.';
   return 'Could not connect. Check the internet connection and try again.';
@@ -209,7 +212,7 @@ class Mirror {
 function drawRecipe(cs, rec) {
   if (!cs || !rec) return;
   const key = JSON.stringify(rec);
-  if (rec[0] === 'bubble') cs.draw(key, (c, s) => drawBubble(c, s, rec[1], rec[2], rec[3]), rec);
+  if (rec[0] === 'bubble') cs.draw(key, (c, s) => drawBubble(c, s, rec[1], rec[2], rec[3], rec[4]), rec);
   else if (rec[0] === 'gauge') cs.draw(key, (c, s) => drawGauge(c, s, rec[1], rec[2], rec[3]), rec);
 }
 
@@ -244,7 +247,20 @@ export const Net = {
     this.ids = new WeakMap(); this.nextId = 1; this.sendT = 0; this.sigT = 0; this.sig = this.worldSig(g); this.lastPending = !!g.pendingNextDay; this.lastBuild = g.building;
     g.net = this; g.paused = false;
     peer.on('connection', conn => this.onConnect(conn));
-    peer.on('disconnected', () => { if (this.peer === peer && !peer.destroyed) try { peer.reconnect(); } catch (e) { /* gone */ } });
+    // the line to the code server dropped (a phone put away, Wi-Fi changed): keep asking until the code works again.
+    // It used to try only once, and after that nobody could find the code.
+    const again = () => {
+      if (this.peer !== peer || peer.destroyed || !peer.disconnected) return;
+      try { peer.reconnect(); } catch (e) { /* tried again below */ }
+      clearTimeout(this.againT); this.againT = setTimeout(again, 4000);
+    };
+    peer.on('disconnected', () => { clearTimeout(this.againT); this.againT = setTimeout(again, 500); });
+    if (!this.wakeOn) {
+      this.wakeOn = true;
+      const wake = () => { if (this.role === 'host' && this.wake && !document.hidden) this.wake(); };
+      document.addEventListener('visibilitychange', wake); window.addEventListener('online', wake);
+    }
+    this.wake = again;
     // money, level-ups and losses show for everyone
     const ui = this.ui; this.realToast = ui.toast.bind(ui);
     ui.toast = (msg, kind) => { this.realToast(msg, kind); if (this.role === 'host' && (kind === 'money' || kind === 'level' || kind === 'loss')) this.broadcast({ t: 'toast', msg, kind }); };
@@ -394,7 +410,7 @@ export const Net = {
       cash: g.cash, revenue: g.revenue, expenses: g.expenses, upgrades: g.upgrades, level: g.level, xp: g.xp,
       clock: Math.round(g.clock), day: g.day, hours: g.hours, signOpen: g.signOpen, name: g.name,
       served: g.servedCount, lost: g.lostCount, pending: g.pendingNextDay, tut: g.tutorialDone, goals: [...g.goalsDone],
-      stars: g.stars, reviews: g.reviews, rc: g.reviewCount, five: g.fiveStars,
+      stars: g.stars, reviews: g.reviews, rc: g.reviewCount, five: g.fiveStars, sp: g.specials,
       orders: open, max: this.max, shop: this.allowShop, np: this.clients.size + 1,
     };
   },
@@ -436,7 +452,7 @@ export const Net = {
     let extra = null;
     if (net[0] === 'char') {
       const a = ud.netAnim || [0, {}], op = a[1] || {};
-      extra = [Math.round((a[0] || 0) * 10) / 10, { seated: !!op.seated, carrying: !!op.carrying, working: !!op.working, eating: !!op.eating, drinking: !!op.drinking }, ud.glassHeld ? 1 : 0, ud.writing ? 1 : 0];
+      extra = [Math.round((a[0] || 0) * 10) / 10, { seated: !!op.seated, carrying: !!op.carrying, working: !!op.working, eating: !!op.eating, drinking: !!op.drinking, ...(op.cheer ? { cheer: true } : {}) }, ud.glassHeld ? 1 : 0, ud.writing ? 1 : 0];
     } else if (net[0] === 'rig') { const a = ud.netAnim; extra = a ? { phase: a.phase, prog: r2(a.prog), active: !!a.active, burn: r2(a.burn) } : null; }
     else if (net[0] === 'sprite') extra = ud.netDraw || null;
     else if (net[0] === 'dish') extra = ud.netEat || null;
@@ -498,21 +514,35 @@ export const Net = {
   broadcast(msg, except = null) { for (const c of this.clients.values()) if (c !== except) this.send(c, msg); },
 
   // ============================================================ a friend
-  async join(code) {
-    if (this.role) this.stop();
-    code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (code.length !== 5) throw Object.assign(new Error('code'), { type: 'peer-unavailable' });
-    const Peer = await loadPeer();
+  // one try to reach the host. The code server says at once when a code does not exist ('peer-unavailable'); when it
+  // stays quiet but no connection comes, the code was right and a network is in the way ('blocked')
+  async reach(Peer, code) {
     const peer = await openPeer(Peer, null);
     const conn = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
     await new Promise((res, rej) => {
       let done = false;
       const fail = e => { if (done) return; done = true; peer.destroy(); rej(e); };
+      const blocked = () => fail(Object.assign(new Error('blocked'), { type: 'blocked' }));
       peer.once('error', fail);
+      const soon = () => setTimeout(blocked, 1000);          // (a wrong code closes this too, just before the server's answer is told)
+      conn.once('error', soon); conn.once('close', soon);
       conn.once('open', () => { if (done) return; done = true; peer.off('error', fail); res(); });
       conn.on('data', d => { if (d && d.t === 'full') fail(Object.assign(new Error('full'), { type: 'full' })); });
-      setTimeout(() => fail(Object.assign(new Error('timeout'), { type: 'peer-unavailable' })), 15000);
+      setTimeout(blocked, 15000);
     });
+    return { peer, conn };
+  },
+  async join(code) {
+    if (this.role) this.stop();
+    code = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length !== 5) throw Object.assign(new Error('code'), { type: 'peer-unavailable' });
+    const Peer = await loadPeer();
+    let got = null;
+    for (let tries = 0; !got; tries++) {                     // two tries: the host may be getting their line back just now
+      try { got = await this.reach(Peer, code); }
+      catch (e) { if (tries >= 1 || (e.type !== 'peer-unavailable' && e.type !== 'blocked')) throw e; await new Promise(r => setTimeout(r, 2000)); }
+    }
+    const { peer, conn } = got;
     this.peer = peer; this.conn = conn; this.code = code; this.role = 'client';
     this.dishes = new Map(); this.hud = null; this.youInfo = {}; this.mirror = null; this.inT = 0; this.lastHold = false;
     this.waiting = true;
@@ -525,6 +555,7 @@ export const Net = {
     if (d.t === 'world') { this.buildFromHost(d); return; }
     if (d.t === 'toast') { this.ui.toast(String(d.msg).slice(0, 200), d.kind); if (d.kind === 'money') Sound.play('cash'); return; }
     if (d.t === 'close') { this.ui.closePanel(); return; }
+    if (d.t === 'confetti') { if (this.mirror) { this.mirror.g.confetti(...d.p); if (d.first) Sound.play('party'); } return; }
     const g = this.mirror && this.mirror.g;
     if (d.t === 'open' && g) { if (d.k === 'hours' || d.k === 'reviews') this.ui.openPanel(d.k, g); else if (d.k === 'rename') this.ui.openRename(g); return; }
     if (d.t === 'dayEnd' && g) {
@@ -619,7 +650,7 @@ export const Net = {
     if (h.name && h.name !== g.name) { g.name = h.name; W.setName(h.name); }
     Object.assign(g, { cash: h.cash, revenue: h.revenue, expenses: h.expenses, upgrades: h.upgrades, level: h.level, xp: h.xp, clock: h.clock, day: h.day,
       servedCount: h.served, lostCount: h.lost, pendingNextDay: h.pending, tutorialDone: h.tut, orders: h.orders || [] });
-    g.goalsDone = new Set(h.goals || []);
+    g.goalsDone = new Set(h.goals || []); g.specials = h.sp || 0;
     if (fresh || h.rc !== g.reviewCount) { g.stars = h.stars || []; g.reviews = h.reviews || []; g.reviewCount = h.rc || 0; g.fiveStars = h.five || 0; g.showRating(); }
     const ui = this.ui;
     if (!h.pending && ui.panelOpen && ui.panelKind === 'day') ui.closePanel();     // someone started the next day
@@ -756,7 +787,7 @@ export const Net = {
       const who = ['You (host)', ...[...this.clients.values()].map(c => c.name)];
       return `<div class="net-box"><b>Playing with friends</b>
         <p class="net-code">Room code: <b>${this.code}</b></p>
-        <p class="muted">Friends press <b>Join a friend</b> on the main menu and type this code. ${this.clients.size + 1} of ${this.max} players: ${who.map(esc).join(', ')}.</p>
+        <p class="muted">Friends press <b>Join a friend</b> on the main menu and type this code. Keep this game open on your screen until they are in. ${this.clients.size + 1} of ${this.max} players: ${who.map(esc).join(', ')}.</p>
         <b>Most players</b>${seg('max', nums, this.max)}
         ${this.clients.size + 1 > this.max ? '<p class="muted">Nobody is sent away; new friends cannot join until there is room.</p>' : ''}
         <p class="muted">Everyone may open or close the restaurant, rename it and set the hours.</p>
