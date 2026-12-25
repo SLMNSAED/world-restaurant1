@@ -73,6 +73,7 @@ function openPeer(Peer, id) {
 function makeCode() { let s = ''; for (let i = 0; i < 5; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]; return s; }
 export function netErrorText(e) {
   const t = e && e.type;
+  if (t === 'opening') return e.message;
   if (t === 'load') return 'Could not load the multiplayer part. Check the internet connection. (Playing with friends does not work inside the claude.ai preview.)';
   if (t === 'network' || t === 'server-error' || t === 'socket-error') return 'Could not reach the multiplayer server. Check the internet connection and try again. (Some game sites block it.)';
   if (t === 'peer-unavailable') return 'No game found with that code. Check the code, and that your friend is still hosting.';
@@ -80,6 +81,26 @@ export function netErrorText(e) {
   if (t === 'full') return 'That restaurant is full.';
   if (t === 'browser-incompatible') return 'This browser cannot play with friends.';
   return 'Could not connect. Check the internet connection and try again.';
+}
+
+// ---------------------------------------------------------------- big messages
+// PeerJS refuses a message over 16 KB, and a grown restaurant is bigger than that: friends were thrown out the moment
+// they joined (reported by the owner). So a long message goes in pieces, and the other side puts them together again.
+const PIECE = 5000;                       // letters in one piece (at most 3 bytes each, so always under the limit)
+function sendOn(conn, msg) {
+  const s = JSON.stringify(msg);
+  if (s.length <= PIECE) { conn.send(msg); return; }
+  const n = Math.ceil(s.length / PIECE);
+  for (let i = 0; i < n; i++) conn.send({ t: 'part', i, n, s: s.slice(i * PIECE, (i + 1) * PIECE) });
+}
+// gives the whole message back once its last piece is here, null before that (the pieces always come in order)
+function joinPart(box, d) {
+  if (d.i === 0) box.parts = [];
+  if (!box.parts || box.parts.length !== d.i) { box.parts = null; return null; }
+  box.parts.push(String(d.s));
+  if (d.i < d.n - 1) return null;
+  const s = box.parts.join(''); box.parts = null;
+  return JSON.parse(s);
 }
 
 // ---------------------------------------------------------------- dishes in messages: sent once, then by name
@@ -229,7 +250,8 @@ export const Net = {
   get players() { return this.role === 'host' ? this.clients.size + 1 : this.role === 'client' ? (this.hud && this.hud.np) || 1 : 1; },
   peerError(e) {
     console.warn('multiplayer:', e && e.type, e);
-    if (this.role === 'client' && e && (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error')) this.lost('The connection to the host was lost.');
+    // (only the line to the code server: while the two games are still connected to each other, keep playing)
+    if (this.role === 'client' && !(this.conn && this.conn.open) && e && (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error')) this.lost('The connection to the host was lost.');
   },
 
   // ============================================================ the host
@@ -281,7 +303,7 @@ export const Net = {
       this.spawnRemote(c);
       conn.on('data', d => this.onHostData(c, d));
       conn.on('close', () => this.dropClient(c));
-      conn.on('error', () => this.dropClient(c));
+      conn.on('error', e => { console.warn('multiplayer:', e && e.type, e); if (!conn.open) this.dropClient(c); });
       this.sendWorld(c);
       this.realToast(`${c.name} joined your restaurant.`, 'level'); Sound.play('pop');
       this.broadcast({ t: 'toast', msg: `${c.name} joined.`, kind: 'info' }, c);
@@ -510,7 +532,7 @@ export const Net = {
       if (Object.keys(msg).length > 1) this.send(c, msg);
     }
   },
-  send(c, msg) { try { if (c.conn.open) c.conn.send(msg); } catch (e) { /* closed */ } },
+  send(c, msg) { try { if (c.conn.open) sendOn(c.conn, msg); } catch (e) { /* closed */ } },
   broadcast(msg, except = null) { for (const c of this.clients.values()) if (c !== except) this.send(c, msg); },
 
   // ============================================================ a friend
@@ -522,7 +544,10 @@ export const Net = {
     await new Promise((res, rej) => {
       let done = false;
       const fail = e => { if (done) return; done = true; peer.destroy(); rej(e); };
-      const blocked = () => fail(Object.assign(new Error('blocked'), { type: 'blocked' }));
+      const blocked = () => fail(Object.assign(new Error('blocked'), { type: answered ? 'blocked' : 'peer-unavailable' }));
+      // only an answer from the host proves that the code is right (the code server can be slow to say it is wrong)
+      let answered = false; const pc = conn.peerConnection;
+      if (pc) pc.addEventListener('signalingstatechange', () => { if (pc.remoteDescription) answered = true; });
       peer.once('error', fail);
       const soon = () => setTimeout(blocked, 1000);          // (a wrong code closes this too, just before the server's answer is told)
       conn.once('error', soon); conn.once('close', soon);
@@ -547,12 +572,21 @@ export const Net = {
     this.dishes = new Map(); this.hud = null; this.youInfo = {}; this.mirror = null; this.inT = 0; this.lastHold = false;
     this.waiting = true;
     conn.on('data', d => this.onClientData(d));
-    conn.on('close', () => this.lost('The host closed the game.'));
+    conn.on('close', () => this.lost(this.waiting ? 'Your friend was found, but the connection closed before the restaurant opened. Both of you: refresh the page (Ctrl+F5) and try again with a new code.' : 'The connection to the host closed.'));
+    // joined only when the restaurant is really on the screen; until then the join window stays open with its message
+    await new Promise((res, rej) => {
+      this.opening = { res, rej };
+      setTimeout(() => { if (this.conn === conn && this.waiting) this.lost('Your friend was found, but their restaurant did not arrive. Both of you: refresh the page (Ctrl+F5) and try again with a new code.'); }, 30000);
+    });
   },
   onClientData(d) {
+    if (d && d.t === 'part') d = joinPart(this, d);
     if (!d || typeof d !== 'object') return;
     if (d.t === 'full') { this.lost('That restaurant is full.'); return; }
-    if (d.t === 'world') { this.buildFromHost(d); return; }
+    if (d.t === 'world') {
+      try { this.buildFromHost(d); } catch (e) { console.error('multiplayer:', e); this.lost('The restaurant could not be opened here (' + String(e && e.message).slice(0, 120) + ').'); }
+      return;
+    }
     if (d.t === 'toast') { this.ui.toast(String(d.msg).slice(0, 200), d.kind); if (d.kind === 'money') Sound.play('cash'); return; }
     if (d.t === 'close') { this.ui.closePanel(); return; }
     if (d.t === 'confetti') { if (this.mirror) { this.mirror.g.confetti(...d.p); if (d.first) Sound.play('party'); } return; }
@@ -600,6 +634,7 @@ export const Net = {
     this.mirror = new Mirror(g);
     if (this.hud) this.applyHud(g, this.hud, true);
     if (this.waiting) { this.ft = { step: 0, moved: 0, t: 0 }; }
+    if (this.opening) { this.opening.res(); this.opening = null; }
     if (this.waiting) { this.waiting = false; this.ui.toast(`You joined the restaurant as Player ${y.n}. Work together: the money is shared.`, 'level'); }
   },
   // the host's restaurant is being built on: the same builders, camera and new part here. (The host's save follows when
@@ -750,9 +785,10 @@ export const Net = {
   toHost(msg) { try { if (this.role === 'client' && this.conn && this.conn.open) this.conn.send(msg); } catch (e) { /* closed */ } },
   lost(why) {
     if (this.role !== 'client') return;
+    const op = this.opening; this.opening = null;
     this.stop();
-    if (why) this.ui.toast(why, 'info');
-    this.hooks.toTitle();
+    if (this.game || !op) this.hooks.toTitle(op ? '' : why);       // (the reason stays on the screen in the join window)
+    if (op) op.rej(Object.assign(new Error(why || 'Could not connect.'), { type: 'opening' }));
   },
 
   // ============================================================ both
@@ -760,6 +796,7 @@ export const Net = {
   stop() {
     const role = this.role; if (!role) return;
     this.role = null;
+    if (this.opening) { const op = this.opening; this.opening = null; op.rej(Object.assign(new Error('Could not connect. Try again.'), { type: 'opening' })); }
     if (this.build) this.endBuild(this.hooks.world);
     if (role === 'host') {
       this.broadcast({ t: 'bye' });
@@ -768,7 +805,7 @@ export const Net = {
       const g = this.game; if (g && g.net === this) { g.net = null; g.paused = !!this.ui.panelOpen; }
       if (this.realToast) { this.ui.toast = this.realToast; this.realToast = null; }
     }
-    const peer = this.peer; this.peer = null; this.conn = null; this.mirror = null;
+    const peer = this.peer; this.peer = null; this.conn = null; this.mirror = null; this.parts = null;
     setTimeout(() => { try { peer && peer.destroy(); } catch (e) { /* gone */ } }, 300);
   },
   lobbyChanged() { const ui = this.ui; if (ui.panelOpen && ui.panelKind === 'settings') ui.renderPanel(); },

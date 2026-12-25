@@ -86,7 +86,7 @@ async function boot() {
   // (playing with friends: a popup never stops the game, the others keep playing)
   ui.onPanelChange = open => { if (ui.onPanelChangeExtra) ui.onPanelChangeExtra(open); if (game) { game.paused = open && !Net.role; Platform.setPlaying(!open); } };
   ui.net = Net;
-  Net.init({ ui, world, game: () => game, cuisine: iso => byIso.get(iso), startClient: (save, cu) => startClientGame(save, cu), toTitle: () => exitToTitle() });
+  Net.init({ ui, world, game: () => game, cuisine: iso => byIso.get(iso), startClient: (save, cu) => startClientGame(save, cu), toTitle: why => { exitToTitle(); if (why) showJoinMessage(why); } });
   ui.onSettings = () => { Settings.save(); Sound.enabled = settings.sound; Sound.musicOn = settings.music !== false; Sound.updateMusic(); ui.reducedFx = settings.reducedFx; applyQuality(); showSoundButton(); };
   ui.onExit = () => exitToTitle();
 
@@ -239,8 +239,8 @@ function bindScreens() {
     const code = $('join-code').value;
     if (code.length !== 5) { joinMsg('The code has 5 letters and numbers.'); return; }
     $('join-go').disabled = true; joinMsg('Connecting...');
-    try { await Net.join(code); joinMsg('Connected. Opening the restaurant...'); setTimeout(() => { $('join-sheet').hidden = true; }, 400); }
-    catch (e) { joinMsg(netErrorText(e)); $('join-go').disabled = false; }
+    try { await Net.join(code); $('join-sheet').hidden = true; }
+    catch (e) { showJoinMessage(netErrorText(e)); }
   };
   $('cs-input').addEventListener('input', e => {
     const q = e.target.value.trim().toLowerCase(), box = $('cs-results');
@@ -303,6 +303,9 @@ function startClientGame(save, cuisine) {
   if (ui.panelOpen) ui.renderPanel();
   return game;
 }
+
+// why a friend's game did not open or ended: written in the join window, where it stays until it is read
+function showJoinMessage(why) { $('join-msg').textContent = why; $('join-go').disabled = false; $('join-sheet').hidden = false; }
 
 function exitToTitle() {
   Net.stop();
