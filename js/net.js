@@ -22,6 +22,7 @@ import { netModel } from './netparts.js';
 import { randomLook, setHeadVisible } from './people.js';
 import { REACH } from './game.js';
 import { Sound } from './sound.js';
+import { relayServers } from './relay.js';
 import { cleanName, emoteOf, startEmote, tickEmote } from './friends.js';
 
 const T = TUNING.net;
@@ -62,8 +63,8 @@ function loadPeer() {
 }
 function openPeer(Peer, id) {
   return new Promise((res, rej) => {
-    // (PeerJS's own relay servers no longer exist, so the list is ours: TUNING.net.ice)
-    const opt = { debug: 0, config: { iceServers: T.ice } };
+    // (PeerJS's own relay servers no longer exist, so the list is ours: TUNING.net.ice, and the owner's relay in relay.js)
+    const opt = { debug: 0, config: { iceServers: [...T.ice, ...relayServers()] } };
     const p = id ? new Peer(id, opt) : new Peer(opt);
     let done = false;                         // (the time-out must not close a connection that did open)
     const fail = e => { if (done) return; done = true; p.off('open', ok); p.destroy(); rej(e); };

@@ -259,7 +259,7 @@ export const TUNING = {
   // money; friends may use the shop only when the host switches it on (off at first).
   // sendRate (new, proposed): how many times a second the host sends what everyone sees.
   net: { maxPlayers: 5, minPlayers: 2, allowShopAtStart: false, sendRate: 10,
-    // servers that help two internet connections find each other. A relay ("turn:") server would go in this list too: it
+    // servers that help two internet connections find each other. The relay ("turn:") server has its own file, js/relay.js: it
     // needs an account, and without one some networks (school, some mobile internet) cannot connect to each other
     ice: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] },
   // order tickets: the waiter (or you) writes the order down, then the ticket flies to the stand on the counter
