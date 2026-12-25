@@ -8,6 +8,7 @@ import { loadAllModels } from './models.js';
 import { loadTextures } from './textures.js';
 import { TUNING as T } from './tuning.js';
 import { Net, netErrorText } from './net.js';
+import { EMOTES } from './friends.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -86,7 +87,7 @@ async function boot() {
   // (playing with friends: a popup never stops the game, the others keep playing)
   ui.onPanelChange = open => { if (ui.onPanelChangeExtra) ui.onPanelChangeExtra(open); if (game) { game.paused = open && !Net.role; Platform.setPlaying(!open); } };
   ui.net = Net;
-  Net.init({ ui, world, game: () => game, cuisine: iso => byIso.get(iso), startClient: (save, cu) => startClientGame(save, cu), toTitle: why => { exitToTitle(); if (why) showJoinMessage(why); } });
+  Net.init({ ui, world, settings, saveSettings: () => Settings.save(), game: () => game, cuisine: iso => byIso.get(iso), startClient: (save, cu) => startClientGame(save, cu), toTitle: why => { exitToTitle(); if (why) showJoinMessage(why); } });
   ui.onSettings = () => { Settings.save(); Sound.enabled = settings.sound; Sound.musicOn = settings.music !== false; Sound.updateMusic(); ui.reducedFx = settings.reducedFx; applyQuality(); showSoundButton(); };
   ui.onExit = () => exitToTitle();
 
@@ -231,13 +232,15 @@ function bindScreens() {
   $('mm-settings').onclick = $('mm-more').onclick = () => { Sound.unlock(); ui.openPanel('settings', null); };
   // playing with friends: join with the host's room code
   const joinMsg = t => { $('join-msg').textContent = t; };
-  $('mm-join').onclick = () => { Sound.unlock(); Sound.play('click'); joinMsg(''); $('join-go').disabled = false; $('join-sheet').hidden = false; setTimeout(() => $('join-code').focus(), 50); };
+  $('mm-join').onclick = () => { Sound.unlock(); Sound.play('click'); joinMsg(''); $('join-name').value = Net.myName; $('join-go').disabled = false; $('join-sheet').hidden = false; setTimeout(() => $('join-code').focus(), 50); };
   $('join-close').onclick = () => { $('join-sheet').hidden = true; };
   $('join-code').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') $('join-go').click(); });
+  $('join-name').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') $('join-code').focus(); });
   $('join-code').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5); });
   $('join-go').onclick = async () => {
     const code = $('join-code').value;
     if (code.length !== 5) { joinMsg('The code has 5 letters and numbers.'); return; }
+    Net.setMyName($('join-name').value);
     $('join-go').disabled = true; joinMsg('Connecting...');
     try { await Net.join(code); $('join-sheet').hidden = true; }
     catch (e) { showJoinMessage(netErrorText(e)); }
@@ -257,7 +260,17 @@ function bindScreens() {
   $('tu-skip').onclick = () => game && game.skipTutorial();
   document.querySelectorAll('.tool[data-panel]').forEach(b => b.onclick = () => game && ui.openPanel(b.dataset.panel, game));
   $('btn-view').onclick = () => toggleView();
+  // emotes (playing with friends): the button or B opens the row, then click one or press 1 to 4
+  $('emotes').innerHTML = EMOTES.map((e, i) => `<button data-emote="${e.id}" aria-label="${e.name}"><span>${e.icon}</span><small>${e.name}</small><kbd>${i + 1}</kbd></button>`).join('');
+  $('emotes').querySelectorAll('[data-emote]').forEach(b => b.onclick = () => doEmote(b.dataset.emote));
+  $('btn-emote').onclick = () => showEmotes($('emotes').hidden);
 }
+let emoteTimer = 0;
+function showEmotes(on) {
+  $('emotes').hidden = !(on && game && Net.role); clearTimeout(emoteTimer);
+  if (!$('emotes').hidden) emoteTimer = setTimeout(() => showEmotes(false), 8000);
+}
+function doEmote(id) { if (game && Net.role && !game.paused) game.playEmote(id); showEmotes(false); }
 
 // third person (default) or first person; the button shows the view you would switch to
 function toggleView() {
@@ -300,9 +313,12 @@ function startClientGame(save, cuisine) {
   game.paused = false;
   Platform.setPlaying(true);
   ui.game = game;
-  if (ui.panelOpen) ui.renderPanel();
+  if (ui.panelOpen) { if (ui.panelKind === 'day') dropPanel(); else ui.renderPanel(); }      // (the host sends the day report again)
   return game;
 }
+
+// put a popup away without what closing it normally does (closing the day report starts the next day)
+function dropPanel() { ui.panelKind = ''; ui.closePanel(); }
 
 // why a friend's game did not open or ended: written in the join window, where it stays until it is read
 function showJoinMessage(why) { $('join-msg').textContent = why; $('join-go').disabled = false; $('join-sheet').hidden = false; }
@@ -310,6 +326,7 @@ function showJoinMessage(why) { $('join-msg').textContent = why; $('join-go').di
 function exitToTitle() {
   Net.stop();
   if (document.pointerLockElement) document.exitPointerLock();
+  if (ui.panelOpen) dropPanel();                             // the game ended with a popup open (a friend's connection broke)
   if (game) { game.dispose(); game = null; }
   showTitle();
 }
@@ -454,6 +471,8 @@ function bindInput() {
     ui.setInputMode('keys'); Sound.unlock();
     // Escape is left to the browser (it leaves fullscreen on CrazyGames); Tab gives the mouse back instead
     if (k === 'tab') { e.preventDefault(); if (document.pointerLockElement) document.exitPointerLock(); return; }
+    if (game && Net.role && k === 'b' && !e.repeat && !ui.panelOpen) { showEmotes($('emotes').hidden); return; }
+    if (!$('emotes').hidden && EMOTES[+k - 1]) { doEmote(EMOTES[+k - 1].id); return; }
     if (game && ['1', '2', '3', '4'].includes(k)) { const p = ['menu', 'staff', 'shop', 'settings'][+k - 1]; if (ui.panelOpen && ui.panelKind === p) ui.closePanel(); else ui.openPanel(p, game); return; }
     if (k === 'v' && game && !e.repeat) { toggleView(); return; }
     if (k === 'u' && game && !e.repeat && lockToggle) { lockToggle(); return; }
@@ -509,6 +528,7 @@ function loop(now) {
     const info = game.update(dt, input) || { tutorial: null, holdStation: null, action: null };
     input.use = false;
     Net.tick(dt);                       // playing with friends: the host sends what everyone sees
+    if ($('btn-emote').hidden === !!Net.role) { $('btn-emote').hidden = !Net.role; showEmotes(false); }
     ui.update(game, info);              // also while paused, so cash and the clock are right behind a popup
     sessionT += dt;
     document.body.classList.toggle('show-controls', !game.paused && (game.tutorialActive || sessionT < 45));

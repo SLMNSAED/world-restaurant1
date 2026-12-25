@@ -12,6 +12,7 @@ import { installLooks } from './looks.js';
 import { netModel } from './netparts.js';
 import { installReviews } from './reviews.js';
 import { installSpecial } from './special.js';
+import { installFriends, emoteOf } from './friends.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -49,7 +50,7 @@ export class Game {
     this.hours = s.hours || { open: T.day.openHour, close: T.day.closeHour };
     this.clock = s.clock ?? this.hours.open * 60 - T.day.prepMinutes;     // minutes since midnight
     this.signOpen = s.signOpen ?? false;
-    this.initReviews(s); this.initSpecial(s);
+    this.initReviews(s); this.initSpecial(s); this.initFriends();
     this.dayStart = s.dayStart || this.snapshot();
     this.pendingNextDay = false;
 
@@ -286,7 +287,7 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- guests
-  // with the family lounge: how many guests the team can look after, and is it behind right now (T.shop.family.pace)
+  // with staff: how many guests the team can look after, and is it behind right now (T.shop.family.pace)
   teamRoom() {
     const P = T.shop.family.pace, chefs = this.staff.filter(s => s.role === 'chef').length;
     return P.team + Math.min(this.waiterCount(), chefs) + (this.reno.kitchen || 0) + P.perPlayer * (this.net ? this.net.players : 1);
@@ -656,6 +657,7 @@ export class Game {
       day: this.day, revenue: this.revenue - a.revenue, ingredients: this.expenses - a.expenses, purchases: this.upgrades - a.upgrades,
       served: this.servedCount - a.served, lost: this.lostCount - a.lost, cashStart: a.cash, cashEnd: this.cash,
       reviews: this.reviewCount - (a.reviews || 0), starSum: this.starSum - (a.starSum || 0), rating: this.rating, specials: this.specials - (a.specials ?? this.specials),
+      chefs: this.chefRanking(),                             // playing with friends: who did what today (friends.js)
     };
     r.spent = r.ingredients + r.purchases; r.profit = r.revenue - r.spent;
     this.lastReport = r; this.pendingNextDay = true;
@@ -669,7 +671,7 @@ export class Game {
   startNextDay() {
     this.pendingNextDay = false;
     this.day++; this.clock = this.hours.open * 60 - T.day.prepMinutes;
-    this.setSign(false, true); this.dayStart = this.snapshot();
+    this.setSign(false, true); this.dayStart = this.snapshot(); this.specialNewDay(); this.newChefDay();
     this.ui.toast(`Day ${this.day} begins. It is ${Game.clockText(this.clock)}; you open at ${Game.clockText(this.hours.open * 60)}.`, 'level');
     this.save();
   }
@@ -694,7 +696,9 @@ export class Game {
       }
     }
     this.spawnTimer -= dt;
-    if (this.lounge && this.spawnTimer <= 0 && (this.teamBehind() || this.guests.filter(g => g.state !== 'leave').length >= this.teamRoom())) { this.spawnTimer = 1; return; }
+    // (with staff: in every restaurant, not only with the lounge. Guests have more patience now, so without this a small
+    // kitchen filled up with guests who all waited and hardly anyone got to the end of their meal)
+    if (this.staff.length && this.spawnTimer <= 0 && (this.teamBehind() || this.guests.filter(g => g.state !== 'leave').length >= this.teamRoom())) { this.spawnTimer = 1; return; }
     if (this.spawnTimer > 0) return;
     const g = this.spawnGuest();
     if (g) this.spawnTimer = rand(...T.guests.spawnInterval) * (this.soloAssist ? T.solo.arrivalMultiplier : 1) * this.waiterRush() * this.ratingRush();
@@ -777,6 +781,7 @@ export class Game {
   takeFromStation(st, who) {
     const o = st.order;
     if (st.phase === 'done' && st.t > T.cooking.grace + T.cooking.burnTime) o.burnt = true;
+    if (!o.burnt && (who === this.player || (who && who.remote))) this.chefPoint('cook', who);
     o.stepIdx++;
     const from = st.w.holder.position.clone();
     if (st.w.holder.userData.lowFocus) from.add(new THREE.Vector3(0, -0.8, 0.2));   // out of the oven's mouth
@@ -989,7 +994,7 @@ export class Game {
       const spot = this.svcSpots && this.svcSpots[target.type === 'driveWindow' ? 'drive' : 'delivery'];
       const x = this.trayOrders(p).find(o => o.table === spot);
       if (x && x.guest.state === 'toPay') { this.ui.toast('That car has not paid yet: take the money at the PAY window first.', 'info'); return; }
-      if (x) { if (this.serve(x.guest, x)) this.removeFromTray(p, x); }
+      if (x) { if (this.serve(x.guest, x)) { this.removeFromTray(p, x); this.chefPoint('serve'); } }
       else if (c && c.kind === 'dish') this.ui.toast(`This ${c.order.dish.name} is for ${typeof c.order.table.number === 'number' ? 'table ' : 'the '}${c.order.table.number}.`, 'info');
       else this.ui.toast(target.type === 'driveWindow' ? 'Bring the dish for the car here when it is ready.' : 'Put delivery dishes here when they are ready.', 'info');
       return;
@@ -999,16 +1004,16 @@ export class Game {
       let did = false;
       if (c && c.kind === 'dish') {
         // serve every dish on the tray that is for this table
-        for (const x of this.trayOrders(p).filter(x => x.table === t)) if (this.serve(x.guest, x)) { this.removeFromTray(p, x); did = true; }
+        for (const x of this.trayOrders(p).filter(x => x.table === t)) if (this.serve(x.guest, x)) { this.removeFromTray(p, x); did = true; this.chefPoint('serve'); }
         if (did) return;
         const busy = t.seats.some(s => s.dirty || (s.guest && (s.guest.state === 'waitMenu' || s.guest.state === 'waitOrder')));
         if (!busy) { const o = c.order; this.ui.toast(`This ${o.dish.name} is for ${typeof o.table.number === 'number' ? 'table ' : 'the '}${o.table.number}.`, 'info'); return; }
       }
-      for (const s of t.seats) if (s.dirty) did = this.clearSeat(s, p) || did;
+      for (const s of t.seats) if (s.dirty && this.clearSeat(s, p)) { did = true; this.chefPoint('clear'); }
       if (did) return;
-      for (const s of t.seats) if (s.guest && s.guest.state === 'waitMenu') did = this.giveMenu(s.guest) || did;
+      for (const s of t.seats) if (s.guest && s.guest.state === 'waitMenu' && this.giveMenu(s.guest)) { did = true; this.chefPoint('menu'); }
       if (did) return;
-      for (const s of t.seats) if (s.guest && s.guest.state === 'waitOrder') did = this.takeOrder(s.guest) || did;
+      for (const s of t.seats) if (s.guest && s.guest.state === 'waitOrder' && this.takeOrder(s.guest)) { did = true; this.chefPoint('order'); }
       return;
     }
     if (target.type === 'pass') {
@@ -1175,23 +1180,41 @@ export class Game {
       });
       return;
     }
+    // a guest who has nearly run out of patience goes before everything else
+    if (this.waiterServe(w, T.staff.waiterOrder.urgent)) return;
     // 2. dishes on the pass: up to a tray full in one trip
     const pds = this.passDishes.filter(p => !p.flying && !this.claimed(p) && p.order.guest.state === 'waitFood' && !(p.order.guest.virtual === 'drive' && this.driveStaffOn && this.driveStaffOn())).slice(0, T.tray.size);
     if (pds.length) { w.job = { thing: pds[0], things: pds }; this.moveTo(w, this.world.pass.approachDining, () => { w.job = null; for (const pd of pds) if (this.passDishes.includes(pd)) this.takeFromPass(w, pd); }); return; }
     // the drive-thru speaker and till (a car at either blocks the lane)
     if (this.driveWaiterTask(w)) return;
-    // 3. dirty seats, 4. orders, 5. menus
-    for (const [test, act] of [
-      [s => s.dirty, s => this.clearSeat(s, w)],
-      [s => s.guest && s.guest.state === 'waitOrder', s => { if (this.takeOrder(s.guest, false, w)) w.job = { thing: 'write' }; }],
-      [s => s.guest && s.guest.state === 'waitMenu', s => this.giveMenu(s.guest)],
-    ]) {
-      const seat = this.seats.find(s => test(s) && !this.claimed(s));
-      if (seat) { w.job = { thing: seat }; this.moveTo(w, this.closestApproach(seat.table, w.pos), () => { w.job = null; if (test(seat)) act(seat); }); return; }
-    }
+    // 3. menus, orders and dirty seats
+    if (this.waiterServe(w)) return;
     // idle: wait near the pass, each waiter on a spot of their own (they used to all stand on one spot, inside each other)
     const spot = this.idleSpot(w);
     if (w.pos.distanceTo(spot) > 0.3) this.moveTo(w, spot, () => { w.face = 0; });
+  }
+  // the seat that needs a waiter most: a guest waiting for the menu or to order counts by how much of their patience is
+  // used up, dirty dishes a set amount (T.staff.waiterOrder). least: only go for something at least this urgent
+  waiterServe(w, least = 0) {
+    const O = T.staff.waiterOrder, seats = this.seats, dirty = seats.some(s => !s.guest && !s.dirty && !s.table.family) ? O.dirty : O.dirtyFull;
+    let best = null, top = -1;
+    for (const s of seats) {
+      const g = s.guest, asks = g && (g.state === 'waitMenu' || g.state === 'waitOrder');
+      const u = asks ? g.t / this.patienceLimit(g) : s.dirty ? dirty : -1;
+      if (u < least) continue;
+      const v = u - Math.min(0.15, w.pos.distanceTo(s.table.pos) * 0.006);     // about the same: the nearer one
+      if (v > top && !this.claimed(s)) { top = v; best = s; }
+    }
+    if (!best) return false;
+    w.job = { thing: best };
+    this.moveTo(w, this.closestApproach(best.table, w.pos), () => {
+      w.job = null;
+      const g = best.guest;
+      if (g && g.state === 'waitMenu') { for (const s of best.table.seats) if (s.guest) this.giveMenu(s.guest); }     // a menu for everyone at the table
+      else if (g && g.state === 'waitOrder') { if (this.takeOrder(g, false, w)) w.job = { thing: 'write' }; }
+      else if (best.dirty) this.clearSeat(best, w);
+    });
+    return true;
   }
   // a free place to wait for each staff member: waiters in a row in front of the pass, chefs in a row in the kitchen
   idleSpot(s) {
@@ -1531,6 +1554,7 @@ export class Game {
     this.player.vel = Math.max(this.player.vel, this.player.moveSpeed || 0);
     if (input.use) { const t = this.nearestTarget(); if (t) this.interact(t); }
     if (this.net) this.net.updateRemotes(dt);                // multiplayer: the friends' chefs walk and work here
+    this.updateFriends(dt);                                  // their names, emotes and the best chef's cup
     this.updateClock(dt);
     this.updateSpawning(dt);
     this.updateSpecial(dt);
@@ -1541,7 +1565,7 @@ export class Game {
     this.updateServices(dt);
     // after the stations: a hold that just finished is no longer reported
     const atHold = Object.values(this.stations).find(s => s.phase === 'hold' && s.order && s.by === this.player && this.player.pos.distanceTo(s.w.approach) < REACH);
-    animateCharacter(this.player.obj, this.player.vel, dt, { carrying: !!this.player.carry, working: !!(atHold && this.holding) });
+    animateCharacter(this.player.obj, this.player.vel, dt, { carrying: !!this.player.carry, working: !!(atHold && this.holding), emote: emoteOf(this.player) });
     this.updateStaff(dt);
     const tut = this.updateTutorial(dt);
     this.orders = this.orders.filter(o => o.status !== 'served' && o.status !== 'cancelled' || (o.guest && o.guest.state === 'eating'));
@@ -1591,3 +1615,4 @@ installServices(Game);
 installLooks(Game);
 installReviews(Game);
 installSpecial(Game);
+installFriends(Game);

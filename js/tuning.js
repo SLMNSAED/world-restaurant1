@@ -66,10 +66,10 @@ export const TUNING = {
     waiterArrivalMin: 0.4,
     walkSpeedWithWaiter: 3.4,
   },
-  patience: {                      // seconds, Unity GameTuning
-    menu: 45,
-    order: 45,
-    food: 100,
+  patience: {                      // seconds. Asked for by the owner ("guest ka sabr ziyada kardo"); numbers new, proposed
+    menu: 80,                      // (Unity GameTuning had 45)
+    order: 80,                     // (45)
+    food: 150,                     // (100)
   },
   solo: {                          // help until the first worker is hired (Unity GameTuning)
     enabled: true,
@@ -94,6 +94,10 @@ export const TUNING = {
     waiterSpeed: 3.0,
     chefSpeed: 2.8,
     chefWorkSpeed: 0.75,               // a hired chef works at 75% of the player's speed
+    // what a waiter does next (fix, new, proposed: menus used to come last, so in a busy hour new guests never got one):
+    // whoever has used up most of their patience first. A dirty table counts as `dirty` of a guest's patience, `dirtyFull`
+    // when no seat is free; a guest past `urgent` goes before the dishes on the counter
+    waiterOrder: { dirty: 0.25, dirtyFull: 0.55, urgent: 0.6 },
   },
   shop: {
     tableCosts: [60, 120, 200],        // Unity: Extra Table + 2 Chairs = $60 (later tables are new, proposed)
@@ -109,7 +113,7 @@ export const TUNING = {
     // room (which has to be built first) with four tables for five, where families come in together, eat their courses
     // together and leave together. extraGuests: how many more guests may be in at once with the lounge
     family: { cost: 900, icon: '👨‍👩‍👧', name: 'Family lounge', about: 'A big room of its own past the right room: 4 long tables with 5 chairs each, a mural and a play corner. Families of 4 or 5 come in together, eat together and leave together.', extraGuests: 10, chance: 0.6, size: [4, 5], kidScale: 0.72, everySec: 20,
-      // with the lounge, nobody new is sent while the team is behind (new, proposed: without this most guests walked out).
+      // with staff (lounge or not), nobody new is sent while the team is behind (new, proposed: without this most guests walked out).
       // guests the team can look after = team + the smaller of waiters and chefs + kitchen upgrades + 1 per player; a
       // family comes when it fits in that; single guests wait outside while people inside used up waitShare of their patience
       pace: { team: 4, perPlayer: 1, waitShare: 0.35 } },
@@ -236,10 +240,19 @@ export const TUNING = {
   // everySec seconds of open time. patience: how long they wait compared with other guests. critic: the review counts
   // as weight reviews, reward = cash for [4, 5] stars; vip: pays pay times the price; party: gift = cash per guest from
   // 4 stars. props: where the cake and balloons stand on a long and on a small table (x, y, z from the table's middle, turn, size)
-  special: { minLevel: 2, first: 30, everySec: [70, 110], lastMinutes: 90, holdSeconds: 30, carpet: [0, 10.35],
-    critic: { weight: 5, patience: 0.9, reward: [40, 80] },
-    vip: { pay: 3, patience: 0.7 },
-    party: { patience: 1.15, gift: 15, cheerSeconds: 5, propsLong: { cake: [0.07, 0.78, 0, 0, 1.25], balloons: [-0.9, 0.78, 0] }, propsSmall: { cake: [0, 0.79, 0.34], balloons: [0, 0.78, -0.42] } } },
+  // (more often, asked for by the owner: it was one at a time, first 30, then 70 to 110 seconds after the last one had
+  // left, which came to one a day.) atOnce: visits at the same time; first: seconds after opening, every day.
+  // groupChance: how often a critic brings their team and a VIP their family (asked for by the owner); groupSize: how
+  // many people then, the special guest included (fewer when there is no room). color: the name over their head
+  special: { minLevel: 2, atOnce: 2, first: 12, everySec: [40, 60], lastMinutes: 75, holdSeconds: 30, carpet: [0, 10.35], groupSize: [3, 4],
+    critic: { weight: 5, patience: 0.9, reward: [40, 80], groupChance: 0.35, label: 'Food Critic', color: '#a3243a' },
+    vip: { pay: 3, patience: 0.8, groupChance: 0.35, label: 'VIP', color: '#6a32b8' },
+    party: { label: 'Birthday Party', color: '#e0468a', patience: 1.15, gift: 15, cheerSeconds: 5, propsLong: { cake: [0.07, 0.78, 0, 0, 1.25], balloons: [-0.9, 0.78, 0] }, propsSmall: { cake: [0, 0.79, 0.34], balloons: [0, 0.78, -0.42] } } },
+  // more fun with friends (phase 3, asked for by the owner; numbers new, proposed). emotes: seconds each one lasts;
+  // colors: the names over the players' heads, host first; points: what counts for "best chef of the day"
+  friends: { nameLength: 12, emotes: { wave: 2.6, thumbs: 2.4, clap: 2.6, dance: 5 }, emoteEvery: 0.8,
+    colors: ['#c9581a', '#1f7ac2', '#2a8f4b', '#a83c9b', '#a8821a'],
+    points: { menu: 1, order: 1, cook: 2, serve: 2, clear: 1 } },
   mobile: { lookSpeed: 1.0, straightDeg: 14, fullAt: 0.8, camSwing: 0.6 },
   // playing with friends (asked for by the owner: one player hosts, at most 5 in a restaurant including the host;
   // the host may set a lower limit, never a higher one). Everyone works in the host's restaurant with the host's

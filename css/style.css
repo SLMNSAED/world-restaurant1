@@ -403,6 +403,16 @@ body.mouse-locked .crosshair { display: block; }
 
 /* playing with friends (multiplayer) */
 .net-box { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; padding: 10px 12px; border-radius: 12px; background: #ffffff10; }
+.net-nick { font: 700 16px system-ui, 'Segoe UI', sans-serif; padding: 9px 12px; border-radius: 10px; border: 2px solid #ffffff30; background: #00000030; color: inherit; user-select: text; width: 100%; box-sizing: border-box; }
+/* emotes and the best chef of the day (playing with friends) */
+.emotes { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(92px + var(--safe-b)); z-index: 6; display: flex; gap: 8px; padding: 8px; border-radius: 18px; background: var(--panel); box-shadow: 0 6px 18px #0008; pointer-events: auto; }
+.emotes button { position: relative; border: 0; border-radius: 14px; background: #ffffff14; color: inherit; width: 74px; height: 72px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer; }
+.emotes button:active { background: #ffffff30; } .emotes span { font-size: 30px; line-height: 1; } .emotes small { font-size: 11px; } .emotes kbd { position: absolute; top: 3px; right: 4px; }
+@media (max-height: 600px) { .emotes { bottom: calc(60px + var(--safe-b)); } .emotes button { width: 62px; height: 56px; } .emotes span { font-size: 24px; } }
+.best-chef { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; margin-bottom: 8px; background: #f2c23024; border: 2px solid var(--gold); }
+.best-chef span { font-size: 36px; } .best-chef small { display: block; color: var(--muted); } .best-chef b { font-size: 21px; color: var(--gold); }
+.report-table.chefs th { font-size: 12px; color: var(--muted); text-align: right; padding: 4px; } .report-table.chefs th:first-child { text-align: left; }
+.report-table.chefs td { text-align: right; } .report-table.chefs td:first-child { text-align: left; } .report-table.chefs tr.won { background: #f2c23018; }
 .net-code { margin: 0; font-size: 15px; } .net-code b { font: 900 26px ui-monospace, Consolas, monospace; letter-spacing: 4px; color: var(--gold); margin-left: 6px; }
 .join-card { width: min(420px, 100%); }
 .join-code { font: 900 30px ui-monospace, Consolas, monospace; letter-spacing: 8px; text-align: center; text-transform: uppercase; padding: 10px; border-radius: 12px; border: 2px solid #ffffff30; background: #00000030; color: inherit; user-select: text; }

@@ -129,7 +129,7 @@ const lerp = (a, b, k) => a + (b - a) * k;
 // smooth every joint toward its target, so switching between walking, standing and carrying never snaps
 function ease(obj, prop, target, k) { obj.rotation[prop] = lerp(obj.rotation[prop], target, k); }
 
-export function animatePerson(ch, speed, dt, { seated = false, carrying = false, working = false, eating = false, drinking = false, cheer = false } = {}) {
+export function animatePerson(ch, speed, dt, { seated = false, carrying = false, working = false, eating = false, drinking = false, cheer = false, emote = null } = {}) {
   const u = ch.userData, k = Math.min(1, dt * 12);
   u.t += dt;
   const [L, R] = u.legs, [AL, AR] = u.arms;
@@ -203,7 +203,7 @@ export function animatePerson(ch, speed, dt, { seated = false, carrying = false,
   u.body.position.y = lerp(u.body.position.y, amt > 0.02 ? (Math.cos(2 * p) * 0.022 - 0.012) * amt : 0, k);
   ease(u.pelvis, 'y', -s * 0.09 * amt, k); ease(u.pelvis, 'z', c * 0.035 * amt, k);
   ease(u.spine, 'y', s * 0.14 * amt, k); ease(u.spine, 'x', 0.06 * amt + breathe, k);
-  ease(u.neck, 'y', -s * 0.1 * amt, k); ease(u.neck, 'x', -0.04 * amt, k);
+  ease(u.neck, 'y', -s * 0.1 * amt, k); ease(u.neck, 'x', -0.04 * amt, k); ease(u.spine, 'z', 0, k);
   if (u.writing && !carrying) {
     // writing an order: the notepad held up in the left hand, the pen moving in the right, eyes on the paper
     const w = Math.sin(u.t * 17), line = Math.sin(u.t * 3.1);
@@ -223,6 +223,31 @@ export function animatePerson(ch, speed, dt, { seated = false, carrying = false,
       ease(a.elbow, 'x', -0.18 - Math.max(0, -sw) * 0.45 * amt, k);
       ease(a.shoulder, 'z', a.side * (0.07 + 0.02 * amt), k);
     }
+    if (emote) playEmote(u, emote, k);
+  }
+}
+// emotes (friends.js): on top of standing or walking, only with free hands
+function playEmote(u, emote, k) {
+  const [L, R] = u.legs, [AL, AR] = u.arms, t = u.t, q = Math.min(1, k * 1.4);
+  if (emote === 'wave') {                                      // the right arm up, waving from side to side
+    ease(AR.shoulder, 'x', -2.7, q); ease(AR.elbow, 'x', -0.35, q); ease(AR.shoulder, 'z', 0.35 + Math.sin(t * 10) * 0.35, q);
+    ease(u.neck, 'x', -0.08, k);
+  } else if (emote === 'thumbs') {                             // the right fist out in front, with a nod
+    ease(AR.shoulder, 'x', -1.0, q); ease(AR.elbow, 'x', -0.75 + Math.sin(t * 7) * 0.12, q); ease(AR.shoulder, 'z', 0.12, q);
+    ease(u.neck, 'x', 0.12 + Math.sin(t * 7) * 0.14, k);
+  } else if (emote === 'clap') {                               // both hands meet in front of the chest
+    const open = Math.abs(Math.sin(t * 9));
+    for (const a of u.arms) { ease(a.shoulder, 'x', -0.95, q); ease(a.elbow, 'x', -0.85, q); ease(a.shoulder, 'z', -a.side * (0.36 - open * 0.42), 0.6); }
+  } else if (emote === 'dance') {                              // hips swing, the arms go up in turn, small hops
+    const b = Math.sin(t * 6.5), c = Math.sin(t * 13);
+    u.body.position.y = lerp(u.body.position.y, Math.abs(b) * 0.07 - 0.03, q);
+    ease(u.pelvis, 'z', b * 0.16, q); ease(u.pelvis, 'y', b * 0.35, q); ease(u.spine, 'y', -b * 0.45, q); ease(u.spine, 'z', -b * 0.12, q);
+    ease(u.neck, 'y', b * 0.25, q); ease(u.neck, 'x', c * 0.08, q);
+    const up = b > 0 ? AR : AL, low = b > 0 ? AL : AR;
+    ease(up.shoulder, 'x', -2.5, q * 0.6); ease(up.elbow, 'x', -0.5, q); ease(up.shoulder, 'z', up.side * 0.35, q);
+    ease(low.shoulder, 'x', -0.5, q * 0.6); ease(low.elbow, 'x', -1.6, q); ease(low.shoulder, 'z', low.side * 0.4, q);
+    ease(L.knee, 'x', 0.15 + Math.max(0, b) * 0.6, q); ease(R.knee, 'x', 0.15 + Math.max(0, -b) * 0.6, q);
+    ease(L.hip, 'x', -Math.max(0, b) * 0.45, q); ease(R.hip, 'x', -Math.max(0, -b) * 0.45, q);
   }
 }
 

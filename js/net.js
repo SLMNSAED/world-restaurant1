@@ -14,7 +14,7 @@
 //     renaming, opening hours, the sign, the look of the restaurant and the next day stay with the host.
 import * as THREE from './vendor/three.module.min.js';
 import { TUNING } from './tuning.js';
-import { makeCharacter, animateCharacter, CanvasSprite, drawBubble, drawGauge, orderLite } from './world.js';
+import { makeCharacter, animateCharacter, CanvasSprite, drawBubble, drawGauge, drawLabel, orderLite } from './world.js';
 import { makeDish, makeRaw } from './food.js';
 import { makeCookRig } from './cooking.js';
 import { makeCar } from './services.js';
@@ -22,8 +22,10 @@ import { netModel } from './netparts.js';
 import { randomLook, setHeadVisible } from './people.js';
 import { REACH } from './game.js';
 import { Sound } from './sound.js';
+import { cleanName, emoteOf, startEmote, tickEmote } from './friends.js';
 
 const T = TUNING.net;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // the game's own copy first (js/vendor, MIT licence); the CDNs only if it is missing
 const PEERJS = ['js/vendor/peerjs.min.js', 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js', 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'];
 const PREFIX = 'wrt5-';
@@ -142,7 +144,7 @@ class Mirror {
       case 'dish': return makeDish(rec[1], rec[2]);
       case 'raw': return makeRaw(rec[1]);
       case 'ticket': return W.ticketMesh(rec[1], rec[2]);
-      case 'sprite': { const cs = new CanvasSprite(rec[1], rec[2]); return cs.sprite; }
+      case 'sprite': { const cs = new CanvasSprite(rec[1], rec[2], rec[3] || 1); return cs.sprite; }
       case 'rig': { const rig = makeCookRig(rec[1], rec[2], rec[3], rec[4]); rig.group.userData.netRig = rig; return rig.group; }
       case 'car': return makeCar(rec[1], rec[2], rec[3]);
       case 'model': return netModel(rec[1], rec[2]);
@@ -192,6 +194,7 @@ class Mirror {
     e.tp.set(px, py, pz); e.tr.set(rx, ry, rz); e.ts.set(sx, sy, sz);
     if (e.name !== 'bite') e.obj.visible = !!vis;           // the bite shows and hides with the eating
     const x = extra == null ? null : decode(extra, dishes);
+    if (e.kind === 'sprite' && x && x[0] === 'label' && x[3] && x[3] === Net.myNumber) e.obj.visible = false;   // not your own name over your own head
     if (e.kind === 'char' || e.kind === 'rig') e.anim = x;
     else if (e.kind === 'sprite') drawRecipe(e.obj.userData.cs, x);
     else if (e.kind === 'dish' && x) this.eat(e, x);
@@ -234,6 +237,7 @@ function drawRecipe(cs, rec) {
   if (!cs || !rec) return;
   const key = JSON.stringify(rec);
   if (rec[0] === 'bubble') cs.draw(key, (c, s) => drawBubble(c, s, rec[1], rec[2], rec[3], rec[4]), rec);
+  else if (rec[0] === 'label') cs.draw(key, c => drawLabel(c, String(rec[1]), rec[2]), rec);
   else if (rec[0] === 'gauge') cs.draw(key, (c, s) => drawGauge(c, s, rec[1], rec[2], rec[3]), rec);
 }
 
@@ -247,6 +251,20 @@ export const Net = {
   init(hooks) { this.hooks = hooks; },
   get game() { return this.hooks && this.hooks.game(); },
   get ui() { return this.hooks.ui; },
+  // the players' names (friends.js): this player's own is kept in the settings of this browser
+  get myName() { return cleanName(this.hooks.settings.nick); },
+  setMyName(name) {
+    this.hooks.settings.nick = cleanName(name); this.hooks.saveSettings();
+    if (this.role === 'client') this.toHost({ t: 'name', name: this.myName });
+    this.sendHudSoon = true;
+  },
+  // in the host's game: the name of player n (1 = the host), and the numbers of everyone here
+  nameOf(n) { if (n === 1) return this.myName || 'Host'; const c = [...this.clients.values()].find(x => x.n === n); return c ? c.name : 'Player ' + n; },
+  numbers() { return [1, ...[...this.clients.values()].map(c => c.n)]; },
+  freeName(name, c) {                                        // two players never carry the same name
+    name = cleanName(name); const taken = [this.nameOf(1), ...[...this.clients.values()].filter(x => x !== c).map(x => x.name)];
+    return !name || taken.some(x => x.toLowerCase() === name.toLowerCase()) ? (name ? name.slice(0, 10) + ' ' + c.n : 'Player ' + c.n) : name;
+  },
   get players() { return this.role === 'host' ? this.clients.size + 1 : this.role === 'client' ? (this.hud && this.hud.np) || 1 : 1; },
   peerError(e) {
     console.warn('multiplayer:', e && e.type, e);
@@ -298,6 +316,7 @@ export const Net = {
       const used = new Set([...this.clients.values()].map(c => c.n));
       let n = 2; while (used.has(n)) n++;
       const c = { conn, id: conn.peer, n, name: 'Player ' + n, mover: null, known: new Map(), anchors: new Map(), dishes: new Set(), hudKey: '', youKey: '', queue: [], inp: null, inputMode: 'keys' };
+      c.name = this.freeName(conn.metadata && conn.metadata.name, c);
       c.ui = this.proxyUi(c);
       this.clients.set(conn.peer, c);
       this.spawnRemote(c);
@@ -315,7 +334,7 @@ export const Net = {
     const g = this.game;
     const obj = makeCharacter({ look: { ...randomLook(), height: 1, chefHat: true, apron: true, sleeves: true, cap: false } });
     const m = g.makeMover(obj, TUNING.player.speed);
-    Object.assign(m, { remote: true, peerId: c.id, carry: null, floor: g.player.floor || 0, stair: null, remoteHold: false });
+    Object.assign(m, { remote: true, peerId: c.id, n: c.n, carry: null, floor: g.player.floor || 0, stair: null, remoteHold: false });
     const base = g.player.pos, W = g.world;
     const spots = [[0.9, 0], [-0.9, 0], [0, 0.9], [0, -0.9], [0.9, 0.9], [-0.9, -0.9], [0, 0]];
     const s = spots.find(([dx, dz]) => W.walkable(base.x + dx, base.z + dz, m.floor)) || [0, 0];
@@ -337,6 +356,9 @@ export const Net = {
         g.dropCarry(m);
       }
       for (const st of Object.values(g.stations)) if (st.by === m) st.by = g.player;     // the host can finish it
+      const r = g.chefDay.get(c.n); if (r) { r.name = c.name; g.chefDay.delete(c.n); g.chefDay.set('left' + c.id, { ...r, n: -1 }); }   // their day's work still counts, under their name
+      if (g.bestChef === c.n) g.bestChef = 0;
+      g.dropTags(m);
       if (m.obj.parent) m.obj.parent.remove(m.obj);
     }
     try { c.conn.close(); } catch (e) { /* closed */ }
@@ -367,6 +389,8 @@ export const Net = {
   onHostData(c, d) {
     if (!d || typeof d !== 'object') return;
     if (d.t === 'in') { c.inp = d; if (d.im) c.inputMode = d.im; }
+    else if (d.t === 'emote') { if (c.mover && startEmote(c.mover, String(d.k))) Sound.play('pop'); }
+    else if (d.t === 'name') { c.name = this.freeName(d.name, c); this.lobbyChanged(); }
     else if (d.t === 'use' || d.t === 'tap' || d.t === 'call') { if (c.queue.length < 20) c.queue.push(d); }
   },
   targetFrom(t) {
@@ -413,7 +437,7 @@ export const Net = {
         }
       }
       const atHold = this.holdStation(m);
-      animateCharacter(m.obj, m.vel, dt, { carrying: !!m.carry, working: !!(atHold && m.remoteHold) });
+      animateCharacter(m.obj, m.vel, dt, { carrying: !!m.carry, working: !!(atHold && m.remoteHold), emote: emoteOf(m) });
     }
   },
   holdStation(m) { const g = this.game; return Object.values(g.stations).find(s => s.phase === 'hold' && s.order && s.by === m && m.pos.distanceTo(s.w.approach) < REACH); },
@@ -423,7 +447,7 @@ export const Net = {
   sendWorld(c) {
     const g = this.game, m = c.mover;
     c.known.clear(); c.anchors.clear(); c.hudKey = ''; c.youKey = '';
-    this.send(c, { t: 'world', save: g.saveData(), you: { n: c.n, p: [m.pos.x, m.pos.y, m.pos.z], f: m.face || 0, fl: m.floor || 0 } });
+    this.send(c, { t: 'world', save: g.saveData(), day: g.pendingNextDay ? g.lastReport : null, you: { n: c.n, p: [m.pos.x, m.pos.y, m.pos.z], f: m.face || 0, fl: m.floor || 0 } });
   },
   hud() {
     const g = this.game;
@@ -433,7 +457,7 @@ export const Net = {
       clock: Math.round(g.clock), day: g.day, hours: g.hours, signOpen: g.signOpen, name: g.name,
       served: g.servedCount, lost: g.lostCount, pending: g.pendingNextDay, tut: g.tutorialDone, goals: [...g.goalsDone],
       stars: g.stars, reviews: g.reviews, rc: g.reviewCount, five: g.fiveStars, sp: g.specials,
-      orders: open, max: this.max, shop: this.allowShop, np: this.clients.size + 1,
+      orders: open, max: this.max, shop: this.allowShop, np: this.clients.size + 1, who: this.numbers().map(n => this.nameOf(n)),
     };
   },
   you(c) {
@@ -474,14 +498,14 @@ export const Net = {
     let extra = null;
     if (net[0] === 'char') {
       const a = ud.netAnim || [0, {}], op = a[1] || {};
-      extra = [Math.round((a[0] || 0) * 10) / 10, { seated: !!op.seated, carrying: !!op.carrying, working: !!op.working, eating: !!op.eating, drinking: !!op.drinking, ...(op.cheer ? { cheer: true } : {}) }, ud.glassHeld ? 1 : 0, ud.writing ? 1 : 0];
+      extra = [Math.round((a[0] || 0) * 10) / 10, { seated: !!op.seated, carrying: !!op.carrying, working: !!op.working, eating: !!op.eating, drinking: !!op.drinking, ...(op.cheer ? { cheer: true } : {}), ...(op.emote ? { emote: op.emote } : {}) }, ud.glassHeld ? 1 : 0, ud.writing ? 1 : 0];
     } else if (net[0] === 'rig') { const a = ud.netAnim; extra = a ? { phase: a.phase, prog: r2(a.prog), active: !!a.active, burn: r2(a.burn) } : null; }
     else if (net[0] === 'sprite') extra = ud.netDraw || null;
     else if (net[0] === 'dish') extra = ud.netEat || null;
     else if (net[0] === 'model' && net[1] === 'bite') extra = net[2] || null;
     const noRot = net[0] === 'model' && net[1] === 'pivot';
     if (own) return [e.ref, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, null];
-    return [e.ref, r2(p.x), r2(p.y), r2(p.z), noRot ? 0 : r2(q.x), noRot ? 0 : r2(q.y), noRot ? 0 : r2(q.z), r2(s.x), r2(s.y), r2(s.z), o.visible ? 1 : 0, extra];
+    return [e.ref, r2(p.x), r2(p.y), r2(p.z), noRot ? 0 : r2(q.x), noRot ? 0 : r2(q.y), noRot ? 0 : r2(q.z), r2(s.x), r2(s.y), r2(s.z), (ud.netVis ?? o.visible) ? 1 : 0, extra];
   },
   hostTick(dt) {
     const g = this.game; if (!g) return;
@@ -540,7 +564,7 @@ export const Net = {
   // stays quiet but no connection comes, the code was right and a network is in the way ('blocked')
   async reach(Peer, code) {
     const peer = await openPeer(Peer, null);
-    const conn = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
+    const conn = peer.connect(PREFIX + code, { reliable: true, serialization: 'json', metadata: { name: this.myName } });
     await new Promise((res, rej) => {
       let done = false;
       const fail = e => { if (done) return; done = true; peer.destroy(); rej(e); };
@@ -611,7 +635,7 @@ export const Net = {
     if (view) Object.assign(W, view);                        // made again after an upgrade: keep looking the same way
     // a friend's copy: nothing is simulated here, the host sends it all
     for (const st of g.staff) if (st.obj.parent) st.obj.parent.remove(st.obj);
-    g.netClient = { update: (dt, input) => this.clientUpdate(g, dt, input) };
+    g.netClient = { update: (dt, input) => this.clientUpdate(g, dt, input), emote: k => this.toHost({ t: 'emote', k }) };
     g.save = () => { };
     for (const m of SHOP_CALLS) g[m] = (...a) => {
       if (!(this.hud && this.hud.shop)) { this.ui.toast('Only the host can buy things. The host can let friends use the shop (Settings).', 'info'); return false; }
@@ -633,6 +657,7 @@ export const Net = {
     this.myNumber = y.n;
     this.mirror = new Mirror(g);
     if (this.hud) this.applyHud(g, this.hud, true);
+    if (d.day) { g.lastReport = d.day; g.pendingNextDay = true; this.ui.openPanel('day', g); }     // the day is over there: the report
     if (this.waiting) { this.ft = { step: 0, moved: 0, t: 0 }; }
     if (this.opening) { this.opening.res(); this.opening = null; }
     if (this.waiting) { this.waiting = false; this.ui.toast(`You joined the restaurant as Player ${y.n}. Work together: the money is shared.`, 'level'); }
@@ -734,10 +759,11 @@ export const Net = {
       this.inT = 0; this.lastHold = input.hold;
       this.toHost({ t: 'in', p: [r2(p.pos.x), r2(p.pos.y), r2(p.pos.z)], f: r2(p.face ?? p.obj.rotation.y), fl: p.floor | 0, h: !!input.hold, v: r2(p.vel), im: this.ui.inputMode });
     }
+    tickEmote(p, dt);
     if (atWork) { this.sndT = (this.sndT || 0) + dt; if (this.sndT > 0.32) { this.sndT = 0; Sound.play('chop'); } }
     g.updateWalkers(dt);
     if (this.mirror) this.mirror.frame(dt);
-    animateCharacter(p.obj, p.vel, dt, { carrying: !!you.c, working: atWork });
+    animateCharacter(p.obj, p.vel, dt, { carrying: !!you.c, working: atWork, emote: emoteOf(p) });
     W.updateFx(dt);
     if (!W.cinematic) W.updateCamera(dt, p.pos, p.obj.scale.y);
     const tutorial = this.friendTutorial(g, dt, input, you);
@@ -753,7 +779,7 @@ export const Net = {
     if (input.use && you.a) ft.used = true;
     let card = null, at = null;
     if (ft.step === 0) {
-      card = { title: `Welcome, Player ${this.myNumber || 2}!`, detail: this.ui.inputMode === 'keys' ? 'Walk with W A S D or the arrow keys.' : 'Walk with the joystick.' };
+      card = { title: `Welcome, ${this.myName || 'Player ' + (this.myNumber || 2)}!`, detail: this.ui.inputMode === 'keys' ? 'Walk with W A S D or the arrow keys.' : 'Walk with the joystick.' };
       if (ft.moved > 2.5) ft.step = 1;
     }
     if (ft.step === 1) {
@@ -802,7 +828,7 @@ export const Net = {
       this.broadcast({ t: 'bye' });
       for (const c of [...this.clients.values()]) this.dropClient(c);
       this.clients.clear();
-      const g = this.game; if (g && g.net === this) { g.net = null; g.paused = !!this.ui.panelOpen; }
+      const g = this.game; if (g && g.net === this) { g.dropTags(g.player); g.bestChef = 0; g.net = null; g.paused = !!this.ui.panelOpen; }
       if (this.realToast) { this.ui.toast = this.realToast; this.realToast = null; }
     }
     const peer = this.peer; this.peer = null; this.conn = null; this.mirror = null; this.parts = null;
@@ -812,30 +838,31 @@ export const Net = {
 
   // ---------------------------------------------------------------- the "Play with friends" part of Settings
   settingsHtml(g) {
-    const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const nick = `<b>Your name</b><input id="net-nick" class="net-nick" maxlength="${TUNING.friends.nameLength}" autocomplete="off" spellcheck="false" placeholder="Your name" value="${esc(this.myName)}">`;
     if (this.role === 'client') {
       const h = this.hud || {};
-      return `<div class="net-box"><b>Playing with friends</b><p class="muted">You are Player ${this.myNumber || '?'} in ${esc(g.name)} (code <b>${esc(this.code)}</b>). ${h.np || 1} of ${h.max || T.maxPlayers} players. The money is shared. Everyone may open or close, rename and set the hours${h.shop ? '; the host lets everyone use the shop and change the look too' : '; only the host uses the shop and changes the look'}.</p>
-        <button class="btn wide" id="net-leave">Leave the restaurant</button></div>`;
+      return `<div class="net-box"><b>Playing with friends</b><p class="muted">You are Player ${this.myNumber || '?'} in ${esc(g.name)} (code <b>${esc(this.code)}</b>). ${h.np || 1} of ${h.max || T.maxPlayers} players: ${(h.who || []).map(esc).join(', ')}. The money is shared. Everyone may open or close, rename and set the hours${h.shop ? '; the host lets everyone use the shop and change the look too' : '; only the host uses the shop and changes the look'}.</p>
+        ${nick}<button class="btn wide" id="net-leave">Leave the restaurant</button></div>`;
     }
     if (this.role === 'host') {
       const seg = (name, opts, cur) => `<div class="seg">${opts.map(([v, l]) => `<button class="btn ${cur === v ? 'on' : ''}" data-net="${name}" data-val="${v}">${l}</button>`).join('')}</div>`;
       const nums = []; for (let n = T.minPlayers; n <= T.maxPlayers; n++) nums.push([n, String(n)]);
-      const who = ['You (host)', ...[...this.clients.values()].map(c => c.name)];
+      const who = [`${this.nameOf(1)} (you)`, ...[...this.clients.values()].map(c => c.name)];
       return `<div class="net-box"><b>Playing with friends</b>
         <p class="net-code">Room code: <b>${this.code}</b></p>
         <p class="muted">Friends press <b>Join a friend</b> on the main menu and type this code. Keep this game open on your screen until they are in. ${this.clients.size + 1} of ${this.max} players: ${who.map(esc).join(', ')}.</p>
-        <b>Most players</b>${seg('max', nums, this.max)}
+        ${nick}<b>Most players</b>${seg('max', nums, this.max)}
         ${this.clients.size + 1 > this.max ? '<p class="muted">Nobody is sent away; new friends cannot join until there is room.</p>' : ''}
         <p class="muted">Everyone may open or close the restaurant, rename it and set the hours.</p>
         <b>Friends may use the shop and change the look</b>${seg('shop', [[false, 'Off'], [true, 'On']], this.allowShop)}
         <button class="btn wide" id="net-stop">Stop playing with friends</button></div>`;
     }
     return `<div class="net-box"><b>Playing with friends</b><p class="muted">Up to ${T.maxPlayers} players work together in this restaurant. You host; friends join with a code.</p>
-      <button class="btn wide primary" id="net-host">Play with friends</button><p class="muted" id="net-msg"></p></div>`;
+      ${nick}<button class="btn wide primary" id="net-host">Play with friends</button><p class="muted" id="net-msg"></p></div>`;
   },
   bindSettings(body, rerender) {
     const q = id => body.querySelector('#' + id);
+    if (q('net-nick')) { q('net-nick').onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') e.target.blur(); }; q('net-nick').onchange = e => { this.setMyName(e.target.value); e.target.value = this.myName; }; }
     if (q('net-host')) q('net-host').onclick = async () => {
       q('net-host').disabled = true; q('net-msg').textContent = 'Connecting...';
       try { await this.host(); rerender(); } catch (e) { const m = q('net-msg'); if (m) m.textContent = netErrorText(e); const b = q('net-host'); if (b) b.disabled = false; }

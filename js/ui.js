@@ -502,7 +502,11 @@ export class UI {
       const verdict = r.profit > 0 ? `<div class="verdict good">You earned more than you spent: <b>${sign(r.profit)} profit</b></div>`
         : r.profit < 0 ? `<div class="verdict bad">You spent more than you earned: <b>${sign(r.profit)}</b></div>`
         : `<div class="verdict">You broke even today.</div>`;
-      body.innerHTML = verdict + `<table class="report-table">
+      // playing with friends: the best chef of the day (friends.js)
+      const C = Array.isArray(r.chefs) && r.chefs.length > 1 ? r.chefs : null, won = C && C[0].points > 0 ? C[0] : null;
+      const best = !C ? '' : `<div class="best-chef"><span>🏆</span><div><small>Best chef of the day</small><b>${won ? esc(won.name) : 'Nobody yet: serve some guests!'}</b></div></div>
+        <table class="report-table chefs"><tr><th>Chef</th><th>Cooked</th><th>Served</th><th>Tables</th><th>Points</th></tr>${C.map(c => `<tr class="${c === won ? 'won' : ''}"><td>${esc(c.name)}</td><td>${+c.cook}</td><td>${+c.serve}</td><td>${c.menu + c.order + c.clear}</td><td><b>${+c.points}</b></td></tr>`).join('')}</table>`;
+      body.innerHTML = best + verdict + `<table class="report-table">
         <tr><td>Income from guests</td><td class="good">+$${r.revenue}</td></tr>
         <tr><td>Ingredients</td><td class="bad">-$${r.ingredients}</td></tr>
         <tr><td>Staff and furniture bought</td><td class="bad">-$${r.purchases}</td></tr>

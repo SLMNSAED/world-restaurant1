@@ -57,7 +57,8 @@ export function installReviews(Game) {
     if (g.virtual || g.reviewed) return;
     if (!lostWhy && !g.billDishes) return;
     g.reviewed = true;
-    if (g.family) { if (g.family.reviewed) return; g.family.reviewed = true; }
+    // (a critic or VIP always writes their own, whoever of their group gets up first)
+    if (g.family) { if (g.family.reviewed && (!g.special || g.special === 'party')) return; g.family.reviewed = true; }
     g.lostWhy = lostWhy;
     const s = starsFor({ waits: g.waits || [], burnt: g.billBurnt || 0, lost: lostWhy, ate: g.billDishes > 0 });
     this.addReview(s, reviewText(g, s, this), g.special === 'critic' ? 'Food critic' : pick(NAMES), g.special === 'critic' ? T.special.critic.weight : 1); g.starsGiven = s;

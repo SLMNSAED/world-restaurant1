@@ -251,15 +251,15 @@ class Grid {
 
 // ---------------------------------------------------------------- small canvas sprites (bubbles, labels, rings)
 export class CanvasSprite {
-  constructor(size = 128, worldSize = 1) {
-    this.canvas = document.createElement('canvas'); this.canvas.width = this.canvas.height = size;
+  constructor(size = 128, worldSize = 1, aspect = 1) {        // aspect: width / height (name labels are wide)
+    this.canvas = document.createElement('canvas'); this.canvas.width = size * aspect; this.canvas.height = size;
     this.ctx = this.canvas.getContext('2d');
     this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace;
     this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, transparent: true, depthWrite: false }));
-    this.sprite.scale.set(worldSize, worldSize, 1);
+    this.sprite.scale.set(worldSize * aspect, worldSize, 1);
     this.sprite.renderOrder = 10;
     this.key = '';
-    this.sprite.userData.net = ['sprite', size, worldSize];     // multiplayer: how to make it again on a friend's screen
+    this.sprite.userData.net = ['sprite', size, worldSize, aspect];     // multiplayer: how to make it again on a friend's screen
     Object.defineProperty(this.sprite.userData, 'cs', { value: this, enumerable: false });   // (not copied by clone)
   }
   // recipe: what was drawn, as plain data (['bubble', kind, dish, ring] or ['gauge', dish, progress, phase]),
@@ -272,6 +272,26 @@ export class CanvasSprite {
     this.tex.needsUpdate = true;
   }
   set visible(v) { this.sprite.visible = v; }
+}
+
+// a name over someone's head (special guests, players): a coloured pill as wide as its text.
+// what: ['label', text, colour, player number or 0] (this is also what a friend's game gets)
+export function makeLabel(text, color, player = 0) {
+  const cs = new CanvasSprite(96, 0.4, 5); cs.sprite.renderOrder = 11;
+  setLabel(cs, text, color, player); return cs;
+}
+export function setLabel(cs, text, color, player = 0) {
+  cs.draw(text + color, c => drawLabel(c, text, color), ['label', text, color, player]);
+}
+export function drawLabel(c, text, color) {
+  const w = c.canvas.width, h = c.canvas.height, font = n => `900 ${n}px system-ui, 'Segoe UI', sans-serif`;
+  let n = Math.round(h * 0.56); c.font = font(n);
+  let tw = c.measureText(text).width; const most = w - h * 0.75;
+  if (tw > most) { n = Math.floor(n * most / tw); c.font = font(n); tw = c.measureText(text).width; }
+  const bw = tw + h * 0.6, x = (w - bw) / 2, y = h * 0.08, bh = h * 0.84;
+  c.fillStyle = color; c.strokeStyle = '#ffffff'; c.lineWidth = h * 0.06;
+  c.beginPath(); c.roundRect(x, y, bw, bh, bh / 2); c.fill(); c.stroke();
+  c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, w / 2, h * 0.53);
 }
 
 function bubbleBase(c, s, ring, ringColor) {
