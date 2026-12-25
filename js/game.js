@@ -11,6 +11,7 @@ import { installServices } from './services.js';
 import { installLooks } from './looks.js';
 import { netModel } from './netparts.js';
 import { installReviews } from './reviews.js';
+import { installSpecial } from './special.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -48,7 +49,7 @@ export class Game {
     this.hours = s.hours || { open: T.day.openHour, close: T.day.closeHour };
     this.clock = s.clock ?? this.hours.open * 60 - T.day.prepMinutes;     // minutes since midnight
     this.signOpen = s.signOpen ?? false;
-    this.initReviews(s);
+    this.initReviews(s); this.initSpecial(s);
     this.dayStart = s.dayStart || this.snapshot();
     this.pendingNextDay = false;
 
@@ -258,6 +259,7 @@ export class Game {
       case 'patio': return this.patio ? 1 : 0;
       case 'equip': return (this.equipOwned || []).length;
       case 'five': return this.fiveStars || 0;
+      case 'special': return this.specials || 0;
       case 'rating': return this.stars && this.reviewCount >= 10 ? Math.floor(this.rating * 10 + 0.001) / 10 : 0;
       case 'services': return this.services ? Object.values(this.services).filter(Boolean).length : 0;
     }
@@ -284,10 +286,20 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- guests
+  // with the family lounge: how many guests the team can look after, and is it behind right now (T.shop.family.pace)
+  teamRoom() {
+    const P = T.shop.family.pace, chefs = this.staff.filter(s => s.role === 'chef').length;
+    return P.team + Math.min(this.waiterCount(), chefs) + (this.reno.kitchen || 0) + P.perPlayer * (this.net ? this.net.players : 1);
+  }
+  teamBehind() {
+    let n = 0, used = 0;
+    for (const g of this.guests) { const lim = this.patienceLimit(g); if (lim) { n++; used += g.t / lim; } }
+    return n > 0 && used / n > T.shop.family.pace.waitShare;
+  }
   waiterCount() { return this.staff.filter(s => s.role === 'waiter').length; }
   // waiters bring more guests: the wait between guests shrinks with each waiter
   waiterRush() { const n = this.waiterCount(); return n ? Math.max(T.guests.waiterArrivalMin, Math.pow(T.guests.waiterArrival, n)) : 1; }
-  spawnGuest(forceSeat = null, kid = false) {
+  spawnGuest(forceSeat = null, kid = false, look = null) {
     const free = this.freeSeats.filter(s => !s.table.family);       // the lounge table is kept for families
     if (!forceSeat && !free.length) return null;
     const most = this.guestCap();
@@ -295,7 +307,7 @@ export class Game {
     // prefer an empty table so guests do not crowd one table while another is free
     const empty = free.filter(s => s.table.seats.every(x => !x.guest && !x.dirty));
     const seat = forceSeat || pick(empty.length ? empty : free);
-    const obj = peopleReady() ? makeCharacter({ look: randomLook() })      // every guest looks different
+    const obj = peopleReady() ? makeCharacter({ look: look || randomLook() })      // every guest looks different
       : makeCharacter({ shirt: pick(SHIRTS), skin: pick(SKINS), hair: pick(HAIRS), pants: pick(['#2d2d3a', '#4a3b2a', '#30475e', '#555']) });
     // a family: two children at a set size, the grown-ups at least grown-up size (some looks are small already)
     if (kid) obj.scale.setScalar(T.shop.family.kidScale);
@@ -343,7 +355,7 @@ export class Game {
   }
 
   patienceLimit(g) {
-    const k = (this.soloAssist ? T.solo.patienceMultiplier : 1) * (1 + this.decorOwned.length * T.decor.patiencePerPiece);
+    const k = (g.patience || 1) * (this.soloAssist ? T.solo.patienceMultiplier : 1) * (1 + this.decorOwned.length * T.decor.patiencePerPiece);
     if (g.state === 'waitMenu') return T.patience.menu * k;
     if (g.state === 'waitOrder') return T.patience.order * k;
     if (g.state === 'waitFood') return T.patience.food * k;
@@ -482,7 +494,7 @@ export class Game {
   // the guest leaves the money on the table; clearing the dishes takes it (no cashier trip, no "waited to pay")
   leaveBill(g) {
     const seat = g.seat; if (!g.billDishes || seat.dirty) return;
-    seat.dirty = { pay: g.bill, xp: g.billXp, count: g.billDishes, burnt: g.billBurnt, name: (g.lastDish || g.dish).name };
+    seat.dirty = { pay: Math.round(g.bill * (g.payFactor || 1)), xp: g.billXp, count: g.billDishes, burnt: g.billBurnt, name: (g.lastDish || g.dish).name };
     const dm = netModel('dirtyplate');
     dm.position.copy(seat.plate); this.world.scene.add(dm); seat.dirtyMesh = dm;
     seat.dirtySprite = seat.dirtySprite || new CanvasSprite(128, 0.9);
@@ -573,7 +585,7 @@ export class Game {
         case 'waitOrder': if (g.t >= this.patienceLimit(g)) this.guestLeave(g, 'order'); break;
         case 'waitFood': if (g.t >= this.patienceLimit(g)) this.guestLeave(g, 'food'); break;
       }
-      animateCharacter(g.obj, g.vel, dt, { seated: g.seated, eating: g.state === 'eating' && !g.drinking, drinking: g.state === 'eating' && !!g.drinking });
+      animateCharacter(g.obj, g.vel, dt, { seated: g.seated, eating: g.state === 'eating' && !g.drinking, drinking: g.state === 'eating' && !!g.drinking, cheer: !!g.cheer });
       // bubble: an icon for what they need, with a patience ring
       const lim = this.patienceLimit(g), ring = lim ? Math.max(0, 1 - g.t / lim) : null;
       const kind = { waitMenu: 'menu', choosing: 'dots', waitOrder: 'order', waitFood: 'food' }[g.state];
@@ -586,7 +598,10 @@ export class Game {
       else if (kind) {
         g.bubble.visible = true;
         const q = ring == null ? '' : Math.round(ring * 40);
-        g.bubble.draw(kind + q + (g.dish ? g.dish.name : ''), (c, s) => drawBubble(c, s, kind, g.dish, ring), ['bubble', kind, g.dish || null, ring == null ? null : q / 40]);
+        g.bubble.draw(kind + q + (g.dish ? g.dish.name : ''), (c, s) => drawBubble(c, s, kind, g.dish, ring, g.badge), ['bubble', kind, g.dish || null, ring == null ? null : q / 40, g.badge || null]);
+      } else if (g.badge && g.state === 'enter') {             // a special guest is easy to spot on the way in
+        g.bubble.visible = true;
+        g.bubble.draw('badge', (c, s) => drawBubble(c, s, 'badge', null, null, g.badge), ['bubble', 'badge', null, null, g.badge]);
       } else g.bubble.visible = false;
     }
     for (const g of this.guests.filter(x => x.gone)) { this.world.scene.remove(g.obj); this.world.scene.remove(g.bubble.sprite); }
@@ -594,7 +609,7 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- the working day
-  snapshot() { return { revenue: this.revenue, expenses: this.expenses, upgrades: this.upgrades, served: this.servedCount, lost: this.lostCount, cash: this.cash, reviews: this.reviewCount, starSum: this.starSum }; }
+  snapshot() { return { revenue: this.revenue, expenses: this.expenses, upgrades: this.upgrades, served: this.servedCount, lost: this.lostCount, cash: this.cash, reviews: this.reviewCount, starSum: this.starSum, specials: this.specials }; }
   get isOpenNow() { return this.signOpen && this.clock >= this.hours.open * 60 && this.clock < this.hours.close * 60; }
   static clockText(min) { const m = Math.floor(min) % (24 * 60); return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); }
 
@@ -640,7 +655,7 @@ export class Game {
     const a = this.dayStart, r = {
       day: this.day, revenue: this.revenue - a.revenue, ingredients: this.expenses - a.expenses, purchases: this.upgrades - a.upgrades,
       served: this.servedCount - a.served, lost: this.lostCount - a.lost, cashStart: a.cash, cashEnd: this.cash,
-      reviews: this.reviewCount - (a.reviews || 0), starSum: this.starSum - (a.starSum || 0), rating: this.rating,
+      reviews: this.reviewCount - (a.reviews || 0), starSum: this.starSum - (a.starSum || 0), rating: this.rating, specials: this.specials - (a.specials ?? this.specials),
     };
     r.spent = r.ingredients + r.purchases; r.profit = r.revenue - r.spent;
     this.lastReport = r; this.pendingNextDay = true;
@@ -666,19 +681,20 @@ export class Game {
       if (this.tutorial.step === 'guest' && !this.guests.length && this.tutorial.ready) { this.spawnTimer -= dt; if (this.spawnTimer <= 0) { this.tutorial.guest = this.spawnGuest(); this.spawnTimer = 3; } }
       return;
     }
+    if (this.dueSpecial(dt)) return;                         // a critic, a VIP or a birthday party is next (special.js)
     // families for the lounge: now and then, when the long table is free and the room is not full
     if (this.lounge) {
       this.familyT -= dt;
       if (this.familyT <= 0) {
-        this.familyT = T.shop.family.everySec;
-        const most = this.guestCap();
-        if (Math.random() < T.shop.family.chance && this.guests.filter(g => g.state !== 'leave').length <= most - 2 && this.spawnFamily()) {
+        const room = Math.min(this.guestCap() - 2, this.teamRoom() - T.shop.family.size[0]);
+        if (this.guests.filter(g => g.state !== 'leave').length <= room && !this.teamBehind() && this.spawnFamily()) {
           this.ui.toast('A family is here for the family lounge!', 'info');
           this.familyT = T.shop.family.everySec * 1.5;
-        }
+        } else this.familyT = 1;                             // room is being made for them: look again in a moment
       }
     }
     this.spawnTimer -= dt;
+    if (this.lounge && this.spawnTimer <= 0 && (this.teamBehind() || this.guests.filter(g => g.state !== 'leave').length >= this.teamRoom())) { this.spawnTimer = 1; return; }
     if (this.spawnTimer > 0) return;
     const g = this.spawnGuest();
     if (g) this.spawnTimer = rand(...T.guests.spawnInterval) * (this.soloAssist ? T.solo.arrivalMultiplier : 1) * this.waiterRush() * this.ratingRush();
@@ -1517,6 +1533,7 @@ export class Game {
     if (this.net) this.net.updateRemotes(dt);                // multiplayer: the friends' chefs walk and work here
     this.updateClock(dt);
     this.updateSpawning(dt);
+    this.updateSpecial(dt);
     this.updateGuests(dt);
     this.updateWriters(dt);
     this.updateWalkers(dt);
@@ -1546,7 +1563,7 @@ export class Game {
       level: this.level, xp: this.xp, tables: this.tablesOwned, waiters: this.staff.filter(s => s.role === 'waiter').length,
       chefs: this.staff.filter(s => s.role === 'chef' && !s.country).length, foreign: this.foreign || [], services: this.services, design: this.design, looks: this.looks, tutorialDone: this.tutorialDone, created: this.created,
       served: this.servedCount, lost: this.lostCount, tipsShown: [...this.tipsShown], goalsDone: [...this.goalsDone], goalsV: 2, playTime: this.playTime,
-      stars: this.stars, reviews: this.reviews, reviewCount: this.reviewCount, starSum: this.starSum, fiveStars: this.fiveStars,
+      stars: this.stars, reviews: this.reviews, reviewCount: this.reviewCount, starSum: this.starSum, fiveStars: this.fiveStars, specials: this.specials,
       day: this.day, clock: Math.round(this.clock), hours: this.hours, signOpen: this.signOpen, dayStart: this.dayStart,
       decor: this.decorOwned, tableTier: this.tableTier, patio: this.patio, lounge: this.lounge, equipment: this.equipOwned, annex:this.reno.sides[0][0], sides: this.reno.sides, floors: this.reno.floors, kitchen: this.reno.kitchen > 0, kitchenTier: this.reno.kitchen,
     });
@@ -1573,3 +1590,4 @@ export function accentFor(cuisine) {
 installServices(Game);
 installLooks(Game);
 installReviews(Game);
+installSpecial(Game);

@@ -2,6 +2,7 @@
 // waiting, leaves 1 to 5 stars and a short review. The average hangs on the board by the door and brings more guests
 // (or fewer). All numbers: TUNING.reviews.
 import { TUNING as T } from './tuning.js';
+import { SPECIAL_TEXT } from './special.js';
 const R = T.reviews;
 const pick = a => a[Math.floor(Math.random() * a.length)];
 
@@ -36,7 +37,8 @@ export function reviewText(g, stars, game) {
   else if (stars === 5 && g.seat && g.seat.table.slot >= 41 && g.seat.table.slot <= 42 && Math.random() < 0.6) key = 'patio';
   else if (stars === 5 && (game.decorOwned || []).length >= 3 && Math.random() < 0.3) key = 'decor';
   // not what one of the last few guests wrote
-  const all = (TEXT[key] || TEXT[stars]).map(t => t.replace('{dish}', dish)), used = (game.reviews || []).slice(0, 4).map(r => r.t), fresh = all.filter(t => !used.includes(t));
+  const own = g.special && !g.lostWhy && !g.billBurnt && SPECIAL_TEXT[g.special][stars];
+  const all = (own || TEXT[key] || TEXT[stars]).map(t => t.replace('{dish}', dish)), used = (game.reviews || []).slice(0, 4).map(r => r.t), fresh = all.filter(t => !used.includes(t));
   return pick(fresh.length ? fresh : all);
 }
 
@@ -58,11 +60,13 @@ export function installReviews(Game) {
     if (g.family) { if (g.family.reviewed) return; g.family.reviewed = true; }
     g.lostWhy = lostWhy;
     const s = starsFor({ waits: g.waits || [], burnt: g.billBurnt || 0, lost: lostWhy, ate: g.billDishes > 0 });
-    this.addReview(s, reviewText(g, s, this)); g.starsGiven = s;
+    this.addReview(s, reviewText(g, s, this), g.special === 'critic' ? 'Food critic' : pick(NAMES), g.special === 'critic' ? T.special.critic.weight : 1); g.starsGiven = s;
+    if (g.special) this.specialReviewed(g, s);
   };
-  P.addReview = function (s, text, name = pick(NAMES)) {
+  P.addReview = function (s, text, name = pick(NAMES), weight = 1) {      // weight: a food critic counts as several
     const before = this.stars.length >= R.minReviews ? this.rating : 0;
-    this.stars.push(s); if (this.stars.length > R.remember) this.stars.shift();
+    for (let i = 0; i < weight; i++) this.stars.push(s);
+    while (this.stars.length > R.remember) this.stars.shift();
     this.reviews.unshift({ s, t: text, n: name, d: this.day }); if (this.reviews.length > R.show) this.reviews.pop();
     this.reviewCount++; this.starSum += s; if (s === 5) this.fiveStars++;
     const now = this.stars.length >= R.minReviews ? this.rating : 0;

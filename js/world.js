@@ -289,7 +289,8 @@ function bubbleBase(c, s, ring, ringColor) {
 export const ringColor = k => k > 0.5 ? '#3fbf5a' : k > 0.25 ? '#f2c230' : '#e5483b';
 
 // the symbol in a guest's bubble: what they need from you
-export function drawBubble(c, s, kind, dish, ring) {
+// badge: a small picture in the corner for special guests (special.js); kind 'badge' shows it big
+export function drawBubble(c, s, kind, dish, ring, badge = null) {
   const { cx, cy, r } = bubbleBase(c, s, ring, ringColor(ring ?? 1));
   c.save();
   if (/^stars/.test(kind)) {   // the stars a guest gave on the way out
@@ -318,7 +319,13 @@ export function drawBubble(c, s, kind, dish, ring) {
       c.fillStyle = '#9c7b55'; for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(cx + (i - 1.5) * r * 0.25, cy + (i % 2) * 6, r * 0.09, 0, 7); c.fill(); }
       c.fillStyle = '#f2c230'; c.beginPath(); c.arc(cx + r * 0.5, cy - r * 0.35, r * 0.25, 0, 7); c.fill();
       break;
+    case 'badge': c.fillStyle = '#000'; c.font = `${Math.round(r * 1.15)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(badge || '', cx, cy + 4); break;
     case 'angry': c.fillStyle = '#e5483b'; c.font = `bold ${Math.round(r)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('!', cx, cy + 2); break;
+  }
+  if (badge && kind !== 'badge') {
+    const bx = cx + r * 0.85, by = cy - r * 0.8, br = r * 0.5;
+    c.fillStyle = '#ffcf4a'; c.beginPath(); c.arc(bx, by, br, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke();
+    c.fillStyle = '#000'; c.font = `${Math.round(br * 1.2)}px sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(badge, bx, by + 1);
   }
   c.restore();
 }
@@ -639,7 +646,7 @@ export class World {
     this.groundLeft = null; this.designExt = null; this.upSideWall = []; this.sideCap = []; this.sideRoof = []; this.upCeil = []; this.roof = null;
     // the kitchen starts small every time (the bigger-kitchen renovation moves these forward again)
     L.counterZ = KITCHEN0.counterZ; L.ticketStand.z = KITCHEN0.standZ; this.kitchenBig = false; this.kitchenExtra = [];
-    this.kitchenTier = 0; this.kext = null; this.sideWall = null; this.lounge = false; this.annexWalls = null;   // (left over from the last restaurant, they kept its upgrades from being built again)
+    this.kitchenTier = 0; this.kext = null; this.sideWall = null; this.lounge = false; this.annexWalls = null; this.backDrive = null;   // (left over from the last restaurant, they kept its upgrades from being built again)
     G.blockRect(7.5, -8.5, 15.5, 8.6);           // the shop next door (until the restaurant takes it over)
     G.blockRect(15.5, -8.5, 25.5, 8.6);          // the shops past it (never taken over; only their footpath is walked)
     G.blockRect(-14.5, -8.5, -7.5, 8.6);         // and the one on the left

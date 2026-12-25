@@ -92,6 +92,7 @@ export const Sound = {
       case 'door': tone(1046, t, 0.3, { vol: 0.07 }); tone(784, t + 0.15, 0.45, { vol: 0.07 }); return;
       case 'plate': noise(t, 0.09, { vol: 0.12, freq: 3200, q: 4 }); tone(2400, t, 0.12, { vol: 0.03 }); return;
       case 'pick': tone(420, t, 0.07, { vol: 0.08, glide: 1.6 }); return;
+      case 'party': [[392, 0], [392, 0.22], [440, 0.4], [392, 0.75], [523, 1.1], [494, 1.45], [392, 2.1], [392, 2.32], [440, 2.5], [392, 2.85], [587, 3.2], [523, 3.55]].forEach(([f, d]) => tone(f, t + d, 0.32, { type: 'triangle', vol: 0.09 })); return;   // Happy Birthday
       case 'click': noise(t, 0.025, { vol: 0.08, freq: 3000, q: 2 }); return;
       case 'error': tone(220, t, 0.14, { type: 'triangle', vol: 0.12 }); tone(165, t + 0.12, 0.2, { type: 'triangle', vol: 0.12 }); return;
       case 'level': [523, 659, 784, 1046].forEach((f, i) => tone(f, t + i * 0.09, 0.25, { type: 'triangle', vol: 0.1 })); return;

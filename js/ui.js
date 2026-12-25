@@ -510,6 +510,7 @@ export class UI {
         <tr><td>Guests served</td><td>${r.served}</td></tr>
         <tr><td>Guests who left unhappy</td><td>${r.lost}</td></tr>
         <tr><td>New reviews today</td><td>${r.reviews ? `${r.reviews} (average ${(r.starSum / r.reviews).toFixed(1)} ★)` : 'None'}</td></tr>
+        ${r.specials ? `<tr><td>Happy special guests</td><td>${r.specials}</td></tr>` : ''}
         <tr><td>Cash at the start of the day</td><td>$${r.cashStart}</td></tr>
         <tr><td>Cash now</td><td><b>$${r.cashEnd}</b></td></tr></table>
         <button class="btn primary wide" id="next-day">Start day ${r.day + 1}</button>`;

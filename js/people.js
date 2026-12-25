@@ -72,7 +72,7 @@ export function makePerson(o = {}) {
   if (o.apron) look.apron = true;
   if (o.look) Object.assign(look, o.look);
 
-  const colours = { Skin: look.skin, Shirt: look.shirt, Pants: look.pants, Hair: look.hairColor, HairBrow: look.hairColor, Shoe: look.shoe, Cap: look.cap || '#c0392b' };
+  const colours = { Skin: look.skin, Shirt: look.shirt, Pants: look.pants, Hair: look.hairColor, HairBrow: look.hairColor, Shoe: look.shoe, Cap: look.cap || '#c0392b', Beret: look.beret || '#8c1f2b', Scarf: look.scarf || '#d8a13a', PartyHat: look.partyHat || '#ff5fa2' };
   const part = (name, parent, x = 0, y = 0, z = 0) => {
     const g = getModel(name); if (!g) return null;
     g.position.set(x, y, z);
@@ -107,6 +107,12 @@ export function makePerson(o = {}) {
     if (look.hair && look.hair !== 'none') part('p_hair_' + look.hair, neck);
     if (look.cap) part('p_cap', neck);
   }
+  // special guests (special.glb)
+  if (look.beret) part('p_beret', neck);
+  if (look.partyHat) part('p_partyhat', neck);
+  if (look.shades) part('p_shades', neck);
+  if (look.scarf) part('p_scarf', neck);
+  if (look.bowtie) part('p_bowtie', neck);
   if (look.glasses) part('p_glasses', neck);
   if (look.beard) part('p_beard', neck);
   if (look.moustache) part('p_moustache', neck);
@@ -123,7 +129,7 @@ const lerp = (a, b, k) => a + (b - a) * k;
 // smooth every joint toward its target, so switching between walking, standing and carrying never snaps
 function ease(obj, prop, target, k) { obj.rotation[prop] = lerp(obj.rotation[prop], target, k); }
 
-export function animatePerson(ch, speed, dt, { seated = false, carrying = false, working = false, eating = false, drinking = false } = {}) {
+export function animatePerson(ch, speed, dt, { seated = false, carrying = false, working = false, eating = false, drinking = false, cheer = false } = {}) {
   const u = ch.userData, k = Math.min(1, dt * 12);
   u.t += dt;
   const [L, R] = u.legs, [AL, AR] = u.arms;
@@ -176,6 +182,11 @@ export function animatePerson(ch, speed, dt, { seated = false, carrying = false,
       ease(u.neck, 'x', 0, k); ease(u.neck, 'y', Math.sin(u.t * 0.6 + u.seed) * 0.35, k * 0.3);   // looking around
     }
     ease(AR.shoulder, 'z', -0.05, k);
+    if (cheer) {                                               // a birthday: both arms up, waving
+      const w = Math.sin(u.t * 9 + u.seed);
+      for (const a of u.arms) { ease(a.shoulder, 'x', -2.75 + w * 0.15, k * 1.5); ease(a.elbow, 'x', -0.35, k * 1.5); ease(a.shoulder, 'z', a.side * (0.3 + w * 0.12), k); }
+      ease(u.neck, 'x', -0.15, k); if (u.bite) u.bite.visible = false;
+    }
     return;
   }
   u.blob.visible = true;

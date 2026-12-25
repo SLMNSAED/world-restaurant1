@@ -26,6 +26,7 @@ function buildGoals(first) {
     patio: { text: () => 'Open the outdoor seating (Shop)', at: [[1, 13]] },
     equip: { text: n => n === 1 ? 'Buy kitchen equipment (Shop)' : `Own ${n} pieces of kitchen equipment`, at: [[1, 6], [2, 9], [3, 12], [4, 15], [5, 18]] },
     five: { text: n => n === 1 ? 'Get a 5-star review' : `Get ${fmt(n)} five-star reviews`, at: [[1, 3], [10, 8], [25, 14], [50, 21], [100, 29], [250, 41], [500, 51]] },
+    special: { text: n => n === 1 ? 'Make a special guest happy (critic, VIP or birthday)' : `Make ${n} special guests happy`, at: [[3, 9]] },     // (one only: the owner wants at most 200 goals)
     rating: { text: n => `Reach ${n} stars (from 10 reviews)`, at: [[4, 7], [4.5, 13], [4.8, 23]] },
     services: { text: n => n === 1 ? 'Open delivery or the drive-thru (Shop)' : 'Run both delivery and the drive-thru', at: [[1, 22], [2, 30]] },
   };
@@ -107,7 +108,11 @@ export const TUNING = {
     // the family lounge (asked for by the owner; numbers new, proposed): a big room past the right
     // room (which has to be built first) with four tables for five, where families come in together, eat their courses
     // together and leave together. extraGuests: how many more guests may be in at once with the lounge
-    family: { cost: 900, icon: '👨‍👩‍👧', name: 'Family lounge', about: 'A big room of its own past the right room: 4 long tables with 5 chairs each, a mural and a play corner. Families of 4 or 5 come in together, eat together and leave together.', extraGuests: 10, chance: 0.6, size: [4, 5], kidScale: 0.72, everySec: 20 },
+    family: { cost: 900, icon: '👨‍👩‍👧', name: 'Family lounge', about: 'A big room of its own past the right room: 4 long tables with 5 chairs each, a mural and a play corner. Families of 4 or 5 come in together, eat together and leave together.', extraGuests: 10, chance: 0.6, size: [4, 5], kidScale: 0.72, everySec: 20,
+      // with the lounge, nobody new is sent while the team is behind (new, proposed: without this most guests walked out).
+      // guests the team can look after = team + the smaller of waiters and chefs + kitchen upgrades + 1 per player; a
+      // family comes when it fits in that; single guests wait outside while people inside used up waitShare of their patience
+      pace: { team: 4, perPlayer: 1, waitShare: 0.35 } },
     patio: { cost: 450, icon: '⛱️', name: 'Outdoor seating', about: 'Two tables with umbrellas and planters on the footpath out front. More seats, and people walking by see your guests.' },
   },
   // kitchen equipment (asked for by the owner; new, proposed prices): each piece makes its steps faster, for you and
@@ -227,6 +232,14 @@ export const TUNING = {
   // arrivalPerStar: each star above `neutral` makes the time between guests this much shorter (below: longer), once
   // there are minReviews reviews
   reviews: { waitSteps: [0.45, 0.65, 0.85], burntMax: 2, remember: 30, show: 12, minReviews: 5, neutral: 3.5, arrivalPerStar: 0.13, milestones: [4, 4.5, 4.8] },
+  // special guests (phase 2, asked for by the owner; numbers new, proposed): one at a time, from level minLevel, every
+  // everySec seconds of open time. patience: how long they wait compared with other guests. critic: the review counts
+  // as weight reviews, reward = cash for [4, 5] stars; vip: pays pay times the price; party: gift = cash per guest from
+  // 4 stars. props: where the cake and balloons stand on a long and on a small table (x, y, z from the table's middle, turn, size)
+  special: { minLevel: 2, first: 30, everySec: [70, 110], lastMinutes: 90, holdSeconds: 30, carpet: [0, 10.35],
+    critic: { weight: 5, patience: 0.9, reward: [40, 80] },
+    vip: { pay: 3, patience: 0.7 },
+    party: { patience: 1.15, gift: 15, cheerSeconds: 5, propsLong: { cake: [0.07, 0.78, 0, 0, 1.25], balloons: [-0.9, 0.78, 0] }, propsSmall: { cake: [0, 0.79, 0.34], balloons: [0, 0.78, -0.42] } } },
   mobile: { lookSpeed: 1.0, straightDeg: 14, fullAt: 0.8, camSwing: 0.6 },
   // playing with friends (asked for by the owner: one player hosts, at most 5 in a restaurant including the host;
   // the host may set a lower limit, never a higher one). Everyone works in the host's restaurant with the host's
