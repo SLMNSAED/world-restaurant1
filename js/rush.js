@@ -1,6 +1,6 @@
 // Rush hour and the serve combo (phase 4 of the five-phase update, asked for by the owner). Kept gentle: the owner found
 // the game hard, so guests in a rush wait longer, and new ones still stay outside while the team is behind.
-//   Rush hour: once in a normal day (more in very long ones) guests come faster and pay more; a red lamp turns on the
+//   Rush hour: once in a normal day (more in very long ones), at another time every day, guests come faster and pay more; a red lamp turns on the
 //              counter, the food cooks and the staff walk faster; at the end there is a bonus, bigger when nobody left
 //              unhappy.
 //   Combo:     dishes the players serve one soon after the other: x2, then x3, with a tip for every dish.
@@ -14,13 +14,18 @@ const R = T.rush, C = T.combo, SEC = T.day.realSecondsPerHour / 60;      // real
 
 export function installRush(Game) {
   const P = Game.prototype;
-  P.initRush = function () { this.rush = null; this.combo = { n: 0, t: 0 }; this.rushNewDay(); };
-  P.rushNewDay = function () { this.rush = null; this.rushTold = -1; this.rushDay = { served: 0, bonus: 0 }; this.comboDay = { best: 0, tips: 0 }; this.combo.n = 0; };
+  P.initRush = function (s = {}) {
+    this.rush = null; this.combo = { n: 0, t: 0 }; this.rushNewDay();
+    if (Array.isArray(s.rushAt)) this.rushAt = this.rushAt.map((r, i) => s.rushAt[i] >= 0 && s.rushAt[i] <= 1 ? +s.rushAt[i] : r);   // (loading the game again keeps today's times)
+  };
+  P.rushNewDay = function () { this.rushAt = [0, 1, 2, 3].map(() => +Math.random().toFixed(3)); this.rush = null; this.rushTold = -1; this.rushDay = { served: 0, bonus: 0 }; this.comboDay = { best: 0, tips: 0 }; this.combo.n = 0; };
 
-  // today's rush hours in game minutes: [start, end], one for about every perHours hours, spread over the day
+  // today's rush hours in game minutes: [start, end], one for about every perHours hours. The opening
+  // hours are cut in that many parts, and each part has its rush at a random time (rushAt, new every day)
   P.rushTimes = function () {
     const a = this.hours.open * 60, len = this.hours.close * 60 - a, n = Math.max(1, Math.round(len / 60 / R.perHours)), d = Math.min(R.hours * 60, len / n * 0.4);
-    return Array.from({ length: n }, (_, i) => { const m = a + len * (i + 0.5) / n; return [m - d / 2, m + d / 2]; });
+    const part = len / n, free = Math.max(0, part - d - R.after - R.before);
+    return Array.from({ length: n }, (_, i) => { const s = a + part * i + R.after + free * (this.rushAt[i] ?? 0.5); return [s, s + d]; });
   };
   P.updateRush = function (dt) {
     const on = this.level >= R.minLevel && !this.tutorialActive && this.isOpenNow;

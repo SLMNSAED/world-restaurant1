@@ -51,7 +51,7 @@ export class Game {
     this.hours = s.hours || { open: T.day.openHour, close: T.day.closeHour };
     this.clock = s.clock ?? this.hours.open * 60 - T.day.prepMinutes;     // minutes since midnight
     this.signOpen = s.signOpen ?? false;
-    this.initReviews(s); this.initSpecial(s); this.initFriends(); this.initRush();
+    this.initReviews(s); this.initSpecial(s); this.initFriends(); this.initRush(s);
     this.dayStart = s.dayStart || this.snapshot();
     this.pendingNextDay = false;
 
@@ -1592,7 +1592,7 @@ export class Game {
       chefs: this.staff.filter(s => s.role === 'chef' && !s.country).length, foreign: this.foreign || [], services: this.services, design: this.design, looks: this.looks, tutorialDone: this.tutorialDone, created: this.created,
       served: this.servedCount, lost: this.lostCount, tipsShown: [...this.tipsShown], goalsDone: [...this.goalsDone], goalsV: 2, playTime: this.playTime,
       stars: this.stars, reviews: this.reviews, reviewCount: this.reviewCount, starSum: this.starSum, fiveStars: this.fiveStars, specials: this.specials,
-      day: this.day, clock: Math.round(this.clock), hours: this.hours, signOpen: this.signOpen, dayStart: this.dayStart,
+      day: this.day, clock: Math.round(this.clock), hours: this.hours, signOpen: this.signOpen, dayStart: this.dayStart, rushAt: this.rushAt,
       decor: this.decorOwned, tableTier: this.tableTier, patio: this.patio, lounge: this.lounge, equipment: this.equipOwned, annex:this.reno.sides[0][0], sides: this.reno.sides, floors: this.reno.floors, kitchen: this.reno.kitchen > 0, kitchenTier: this.reno.kitchen,
     });
   }
