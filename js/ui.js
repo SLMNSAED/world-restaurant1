@@ -217,6 +217,21 @@ export class UI {
       const seats = game.seats, free = seats.filter(s => !s.guest && !s.dirty).length;
       more.innerHTML = `XP <b>${game.xp}/${game.xpForNext}</b><br>Revenue <b>$${game.revenue}</b><br>Ingredients <b>$${game.expenses}</b><br>Profit <b class="${game.profit < 0 ? 'bad' : 'good'}">$${game.profit}</b><br>Seats free <b>${free}/${seats.length}</b><br>Guests <b>${game.guests.filter(g => g.state !== 'leave').length}</b> · served <b>${game.servedCount}</b> · lost <b>${game.lostCount}</b>`;
     }
+    // rush hour and the combo (rush.js)
+    const ru = game.rushInfo ? game.rushInfo() : {}, rush = ru.left > 0;
+    const rk2 = [ru.left, ru.n, ru.tier, ru.sec, ru.tip].join('|');
+    if (rk2 !== this.rushKey) {
+      const grew = ru.n > (this.comboN || 0); this.comboN = ru.n; this.rushKey = rk2;
+      $('rush').hidden = !rush; if (rush) $('rush-left').textContent = ru.left + 's';
+      const c = $('combo'); c.hidden = !(ru.n > 1);
+      if (ru.n > 1) {
+        c.className = 'combo t' + ru.tier;
+        $('combo-x').textContent = ru.tier > 1 ? 'x' + ru.tier : ru.n;
+        $('combo-text').textContent = ru.tier > 1 ? `${ru.n} dishes · +$${ru.tip} each` : 'dishes in a row';
+        $('combo-bar').style.width = Math.round(Math.min(1, ru.sec / T.combo.seconds) * 100) + '%';
+        if (grew) { c.classList.remove('grew'); void c.offsetWidth; c.classList.add('grew'); }
+      }
+    }
     // the clock: game time, day number, open or closed
     if (game.clock != null) {
       const t = clockText(game.clock), open = game.isOpenNow;
@@ -514,6 +529,8 @@ export class UI {
         <tr><td>Guests served</td><td>${r.served}</td></tr>
         <tr><td>Guests who left unhappy</td><td>${r.lost}</td></tr>
         <tr><td>New reviews today</td><td>${r.reviews ? `${r.reviews} (average ${(r.starSum / r.reviews).toFixed(1)} ★)` : 'None'}</td></tr>
+        ${r.rush && r.rush.served ? `<tr><td>🔥 Rush hour: guests served</td><td>${+r.rush.served} (bonus $${+r.rush.bonus})</td></tr>` : ''}
+        ${r.combo && r.combo.best > 1 ? `<tr><td>Best combo</td><td>${+r.combo.best} dishes (tips $${+r.combo.tips})</td></tr>` : ''}
         ${r.specials ? `<tr><td>Happy special guests</td><td>${r.specials}</td></tr>` : ''}
         <tr><td>Cash at the start of the day</td><td>$${r.cashStart}</td></tr>
         <tr><td>Cash now</td><td><b>$${r.cashEnd}</b></td></tr></table>

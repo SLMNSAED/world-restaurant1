@@ -252,7 +252,21 @@ export const TUNING = {
   // colors: the names over the players' heads, host first; points: what counts for "best chef of the day"
   friends: { nameLength: 12, emotes: { wave: 2.6, thumbs: 2.4, clap: 2.6, dance: 5 }, emoteEvery: 0.8,
     colors: ['#c9581a', '#1f7ac2', '#2a8f4b', '#a83c9b', '#a8821a'],
-    points: { menu: 1, order: 1, cook: 2, serve: 2, clear: 1 } },
+    points: { menu: 1, order: 1, cook: 2, serve: 2, clear: 1 },
+    // chat (asked for by the owner; numbers and ready-made messages new, proposed): length = letters in a message, every =
+    // seconds between two messages of one player, showSeconds = how long a new one stays when the chat is closed
+    chat: { length: 100, every: 0.7, showSeconds: 10, keep: 40, talkSeconds: 3, quick: ['Help me!', 'Food is ready', 'I will cook', 'I will serve', 'Good job!'],
+      colors: ['#ffb27a', '#8fd0ff', '#96e6a8', '#f0a8e6', '#f2d479'] } },
+  // rush hour (phase 4, asked for by the owner; numbers new, proposed, and gentle): from level minLevel, one for every
+  // perHours opening hours, `hours` game hours long. arrival: the time between guests is this much shorter; room: guests
+  // the team may have extra; pay: how much more a dish costs; patience: guests wait longer; bonus / bonusCalm: cash per
+  // guest served, the second when nobody left unhappy; hurry: cooking and the staff's walking go this much faster
+  // (without it a busy kitchen earned less in a rush than on a quiet day); lamp: where it stands, from the ticket stand
+  rush: { minLevel: 2, perHours: 8, hours: 2, warnSeconds: 8, leastSeconds: 12, arrival: 0.55, room: 1, hurry: 1.6, pay: 0.25, patience: 1.25, bonus: 1, bonusCalm: 3, lamp: [0.62, 0, 0] },
+  // the serve combo (phase 4, asked for by the owner: x2, x3; numbers new, proposed): x2 from the at[0]th dish the players
+  // serve, x3 from the at[1]th, each within `seconds` of the one before. tip: $ for each dish at x2 (twice that at x3),
+  // times rushTimes in a rush hour
+  combo: { at: [3, 7], seconds: 30, tip: 2, rushTimes: 2 },
   mobile: { lookSpeed: 1.0, straightDeg: 14, fullAt: 0.8, camSwing: 0.6 },
   // playing with friends (asked for by the owner: one player hosts, at most 5 in a restaurant including the host;
   // the host may set a lower limit, never a higher one). Everyone works in the host's restaurant with the host's

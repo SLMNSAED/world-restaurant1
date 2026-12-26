@@ -12,6 +12,7 @@ export const EMOTES = [
   { id: 'wave', icon: '👋', name: 'Wave' }, { id: 'thumbs', icon: '👍', name: 'Thumbs up' },
   { id: 'clap', icon: '👏', name: 'Clap' }, { id: 'dance', icon: '💃', name: 'Dance' },
 ];
+const TALK = { id: 'talk', icon: '💬' };
 // a player's name: letters (any language), numbers, spaces and _ . - only, short
 export const cleanName = s => String(s ?? '').replace(/[^\p{L}\p{M}\p{N} _.-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, F.nameLength).trim();
 
@@ -22,7 +23,7 @@ export function startEmote(m, id) {
   m.emote = id; m.emoteT = F.emotes[id]; m.emoteWait = F.emoteEvery;
   return true;
 }
-export function tickEmote(m, dt) { if (m.emoteWait > 0) m.emoteWait -= dt; if (m.emoteT > 0) m.emoteT -= dt; }
+export function tickEmote(m, dt) { if (m.talkT > 0) m.talkT -= dt; if (m.emoteWait > 0) m.emoteWait -= dt; if (m.emoteT > 0) m.emoteT -= dt; }
 
 export function installFriends(Game) {
   const P = Game.prototype;
@@ -61,7 +62,7 @@ export function installFriends(Game) {
       if (m.cup && (!cup || m.cup.parent !== m.obj)) { if (m.cup.parent) m.cup.parent.remove(m.cup); m.cup = null; }     // (a new look makes a new body)
       if (cup && !m.cup) { m.cup = netModel('fr_trophy'); m.cup.position.set(0, 2.1, 0); m.cup.scale.setScalar(0.75); m.obj.add(m.cup); }
       if (m.cup) m.cup.rotation.y += dt * 1.4;
-      const doing = m.emoteT > 0 && EMOTES.find(e => e.id === m.emote);
+      const doing = (m.emoteT > 0 && EMOTES.find(e => e.id === m.emote)) || (on && m.talkT > 0 && TALK);      // (💬: they wrote something)
       if (m.cup) m.cup.visible = !doing;                       // (the emote takes its place: the ceiling is close)
       const y = m.pos.y + (cup && !doing ? 2.62 : 2.26);
       if (m.tag) {

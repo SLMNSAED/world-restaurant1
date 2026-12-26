@@ -13,6 +13,7 @@ import { netModel } from './netparts.js';
 import { installReviews } from './reviews.js';
 import { installSpecial } from './special.js';
 import { installFriends, emoteOf } from './friends.js';
+import { installRush } from './rush.js';
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
@@ -50,7 +51,7 @@ export class Game {
     this.hours = s.hours || { open: T.day.openHour, close: T.day.closeHour };
     this.clock = s.clock ?? this.hours.open * 60 - T.day.prepMinutes;     // minutes since midnight
     this.signOpen = s.signOpen ?? false;
-    this.initReviews(s); this.initSpecial(s); this.initFriends();
+    this.initReviews(s); this.initSpecial(s); this.initFriends(); this.initRush();
     this.dayStart = s.dayStart || this.snapshot();
     this.pendingNextDay = false;
 
@@ -202,7 +203,7 @@ export class Game {
     let moved = 0;
     if (m.path.length) {
       const tgt = m.path[0], d = new THREE.Vector3(tgt.x - m.pos.x, 0, tgt.z - m.pos.z), len = d.length();
-      const step = m.speed * dt;
+      const step = m.speed * dt * (m.role ? this.rushHurry() : 1);       // (the staff hurry in a rush hour)
       const ty = tgt.y ?? 0;                                  // up or down stairs: the height follows the walk
       if (len <= step) { m.pos.x = tgt.x; m.pos.z = tgt.z; m.pos.y = ty; m.path.shift(); moved = len; }
       else { m.pos.y += (ty - m.pos.y) * (step / len); d.multiplyScalar(step / len); m.pos.add(d); moved = step; }
@@ -290,7 +291,7 @@ export class Game {
   // with staff: how many guests the team can look after, and is it behind right now (T.shop.family.pace)
   teamRoom() {
     const P = T.shop.family.pace, chefs = this.staff.filter(s => s.role === 'chef').length;
-    return P.team + Math.min(this.waiterCount(), chefs) + (this.reno.kitchen || 0) + P.perPlayer * (this.net ? this.net.players : 1);
+    return P.team + Math.min(this.waiterCount(), chefs) + (this.reno.kitchen || 0) + P.perPlayer * (this.net ? this.net.players : 1) + (this.rush ? T.rush.room : 0);
   }
   teamBehind() {
     let n = 0, used = 0;
@@ -356,7 +357,7 @@ export class Game {
   }
 
   patienceLimit(g) {
-    const k = (g.patience || 1) * (this.soloAssist ? T.solo.patienceMultiplier : 1) * (1 + this.decorOwned.length * T.decor.patiencePerPiece);
+    const k = (g.patience || 1) * (g.rushed ? T.rush.patience : 1) * (this.soloAssist ? T.solo.patienceMultiplier : 1) * (1 + this.decorOwned.length * T.decor.patiencePerPiece);
     if (g.state === 'waitMenu') return T.patience.menu * k;
     if (g.state === 'waitOrder') return T.patience.order * k;
     if (g.state === 'waitFood') return T.patience.food * k;
@@ -471,7 +472,7 @@ export class Game {
 
   finishEating(g) {
     const tip = this.tableTier ? T.shop.tableTiers[this.tableTier - 1].tip : 0;      // the table settings: guests pay a little more
-    const o = g.order, pay = Math.round(o.dish.price * (o.burnt ? T.economy.burntPayFactor : 1) * (1 + tip));
+    const o = g.order, pay = Math.round(o.dish.price * (o.burnt ? T.economy.burntPayFactor : 1) * (1 + tip + this.rushPay()));
     const seat = g.seat;
     if (g.obj.userData.glassHeld) this.holdGlass(g, false);
     if (seat.dishMesh) { if (seat.dishMesh.parent) seat.dishMesh.parent.remove(seat.dishMesh); seat.dishMesh = null; }
@@ -531,7 +532,7 @@ export class Game {
       }
       msg += this.tipOnce(reasonKey);
       this.ui.toast(msg, 'loss'); Sound.play('error');
-      this.lostCount++;
+      this.lostCount++; this.comboLost();
       if (o) this.cancelOrder(o);
       g.bubble.draw('angry', (c, s) => drawBubble(c, s, 'angry', null, null), ['bubble', 'angry', null, null]);
       if (g.billDishes) this.leaveBill(g);      // a guest who gives up after some courses still pays for what they ate
@@ -652,11 +653,13 @@ export class Game {
   }
 
   endDay() {
+    if (this.rush) this.endRush();
     for (const s of this.seats) if (s.dirty) this.clearSeat(s, null);    // the last tables are cleared and paid before counting
     const a = this.dayStart, r = {
       day: this.day, revenue: this.revenue - a.revenue, ingredients: this.expenses - a.expenses, purchases: this.upgrades - a.upgrades,
       served: this.servedCount - a.served, lost: this.lostCount - a.lost, cashStart: a.cash, cashEnd: this.cash,
       reviews: this.reviewCount - (a.reviews || 0), starSum: this.starSum - (a.starSum || 0), rating: this.rating, specials: this.specials - (a.specials ?? this.specials),
+      rush: { ...this.rushDay }, combo: { ...this.comboDay },
       chefs: this.chefRanking(),                             // playing with friends: who did what today (friends.js)
     };
     r.spent = r.ingredients + r.purchases; r.profit = r.revenue - r.spent;
@@ -671,7 +674,7 @@ export class Game {
   startNextDay() {
     this.pendingNextDay = false;
     this.day++; this.clock = this.hours.open * 60 - T.day.prepMinutes;
-    this.setSign(false, true); this.dayStart = this.snapshot(); this.specialNewDay(); this.newChefDay();
+    this.setSign(false, true); this.dayStart = this.snapshot(); this.specialNewDay(); this.newChefDay(); this.rushNewDay();
     this.ui.toast(`Day ${this.day} begins. It is ${Game.clockText(this.clock)}; you open at ${Game.clockText(this.hours.open * 60)}.`, 'level');
     this.save();
   }
@@ -701,7 +704,7 @@ export class Game {
     if (this.staff.length && this.spawnTimer <= 0 && (this.teamBehind() || this.guests.filter(g => g.state !== 'leave').length >= this.teamRoom())) { this.spawnTimer = 1; return; }
     if (this.spawnTimer > 0) return;
     const g = this.spawnGuest();
-    if (g) this.spawnTimer = rand(...T.guests.spawnInterval) * (this.soloAssist ? T.solo.arrivalMultiplier : 1) * this.waiterRush() * this.ratingRush();
+    if (g) this.spawnTimer = rand(...T.guests.spawnInterval) * (this.soloAssist ? T.solo.arrivalMultiplier : 1) * this.waiterRush() * this.ratingRush() * this.rushArrival();
     else this.spawnTimer = 2;   // no free seat: no guest is sent (nobody is turned away at the door), look again soon
   }
 
@@ -817,7 +820,7 @@ export class Game {
       const g = st.w.gauge;
       if (st.phase === 'idle') { g.visible = false; continue; }
       if (st.phase === 'cooking') {
-        st.t += dt;
+        st.t += dt * this.rushHurry();
         // pans and fryers sizzle while you stand near them
         if (/fry|grill|stove|wok/.test(st.def.id) && this.player.pos.distanceTo(st.w.approach) < 3 && Math.random() < dt * 3) Sound.play('sizzle');
         if (st.t >= st.dur) { st.phase = 'done'; st.t = 0; Sound.play('ding'); }
@@ -830,7 +833,7 @@ export class Game {
         const near = worker && worker.pos.distanceTo(st.w.approach) < REACH;
         const active = this.workingAt(worker, st, near);
         if (active) {
-          const sp = (worker === this.player || worker.remote ? 1 : T.staff.chefWorkSpeed) * (this.reno.kitchen >= 3 ? T.reno.chefKitchenSpeed : 1);
+          const sp = this.rushHurry() * (worker === this.player || worker.remote ? 1 : T.staff.chefWorkSpeed) * (this.reno.kitchen >= 3 ? T.reno.chefKitchenSpeed : 1);
           st.progress += dt * sp / st.dur;
           if (worker === this.player && Math.random() < dt * 6) this.ui.vibrate(8);
           if (worker === this.player) { st.sndT = (st.sndT || 0) + dt; if (st.sndT > 0.32) { st.sndT = 0; Sound.play((st.def.kind || st.def.id) === 'prep' ? 'chop' : 'pop'); } }
@@ -994,7 +997,7 @@ export class Game {
       const spot = this.svcSpots && this.svcSpots[target.type === 'driveWindow' ? 'drive' : 'delivery'];
       const x = this.trayOrders(p).find(o => o.table === spot);
       if (x && x.guest.state === 'toPay') { this.ui.toast('That car has not paid yet: take the money at the PAY window first.', 'info'); return; }
-      if (x) { if (this.serve(x.guest, x)) { this.removeFromTray(p, x); this.chefPoint('serve'); } }
+      if (x) { if (this.serve(x.guest, x)) { this.removeFromTray(p, x); this.chefPoint('serve'); this.comboServe(x); } }
       else if (c && c.kind === 'dish') this.ui.toast(`This ${c.order.dish.name} is for ${typeof c.order.table.number === 'number' ? 'table ' : 'the '}${c.order.table.number}.`, 'info');
       else this.ui.toast(target.type === 'driveWindow' ? 'Bring the dish for the car here when it is ready.' : 'Put delivery dishes here when they are ready.', 'info');
       return;
@@ -1004,7 +1007,7 @@ export class Game {
       let did = false;
       if (c && c.kind === 'dish') {
         // serve every dish on the tray that is for this table
-        for (const x of this.trayOrders(p).filter(x => x.table === t)) if (this.serve(x.guest, x)) { this.removeFromTray(p, x); did = true; this.chefPoint('serve'); }
+        for (const x of this.trayOrders(p).filter(x => x.table === t)) if (this.serve(x.guest, x)) { this.removeFromTray(p, x); did = true; this.chefPoint('serve'); this.comboServe(x); }
         if (did) return;
         const busy = t.seats.some(s => s.dirty || (s.guest && (s.guest.state === 'waitMenu' || s.guest.state === 'waitOrder')));
         if (!busy) { const o = c.order; this.ui.toast(`This ${o.dish.name} is for ${typeof o.table.number === 'number' ? 'table ' : 'the '}${o.table.number}.`, 'info'); return; }
@@ -1556,6 +1559,7 @@ export class Game {
     if (this.net) this.net.updateRemotes(dt);                // multiplayer: the friends' chefs walk and work here
     this.updateFriends(dt);                                  // their names, emotes and the best chef's cup
     this.updateClock(dt);
+    this.updateRush(dt);                                     // rush hour and the combo (rush.js)
     this.updateSpawning(dt);
     this.updateSpecial(dt);
     this.updateGuests(dt);
@@ -1616,3 +1620,4 @@ installLooks(Game);
 installReviews(Game);
 installSpecial(Game);
 installFriends(Game);
+installRush(Game);

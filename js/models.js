@@ -32,7 +32,7 @@ const VER = window.WRT_V ? '?v=' + window.WRT_V : '';     // see index.html: no 
 // the walkable square town (town.glb) and its collision boxes (town.json); the older single street is the fallback
 export let TOWN = null;
 export async function loadAllModels() {
-  const files = ['kitchen', 'building', 'people', 'town', 'cookware', 'decor', 'furniture', 'drivethru', 'masterkitchen', 'vehicles', 'regions', 'decor2', 'drinkware', 'lounge', 'reviews', 'special', 'friends'];
+  const files = ['kitchen', 'building', 'people', 'town', 'cookware', 'decor', 'furniture', 'drivethru', 'masterkitchen', 'vehicles', 'regions', 'decor2', 'drinkware', 'lounge', 'reviews', 'special', 'friends', 'rush'];
   const [n, town] = await Promise.all([
     Promise.all(files.map(f => loadModels(`assets/models/${f}.glb`))),
     fetch('assets/models/town.json' + VER).then(r => r.ok ? r.json() : null).catch(() => null),

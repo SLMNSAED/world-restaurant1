@@ -24,6 +24,7 @@ import { REACH } from './game.js';
 import { Sound } from './sound.js';
 import { relayServers } from './relay.js';
 import { cleanName, emoteOf, startEmote, tickEmote } from './friends.js';
+import { Chat, cleanChat } from './chat.js';
 
 const T = TUNING.net;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -306,6 +307,16 @@ export const Net = {
     const ui = this.ui; this.realToast = ui.toast.bind(ui);
     ui.toast = (msg, kind) => { this.realToast(msg, kind); if (this.role === 'host' && (kind === 'money' || kind === 'level' || kind === 'loss')) this.broadcast({ t: 'toast', msg, kind }); };
   },
+  // chat: every message goes through the host, who shows it to everyone
+  say(text) {
+    if (this.role === 'client') this.toHost({ t: 'chat', m: text });
+    else if (this.role === 'host') this.chat(1, this.game && this.game.player, text);
+  },
+  chat(n, mover, text) {
+    text = cleanChat(text); if (!text) return;
+    const name = this.nameOf(n); if (mover) mover.talkT = TUNING.friends.chat.talkSeconds;       // the speech bubble over the head
+    Chat.add(n, name, text); this.broadcast({ t: 'chat', n, name, m: text }); if (n !== 1) Sound.play('pop');
+  },
   setMax(n) { this.max = Math.max(T.minPlayers, Math.min(T.maxPlayers, n | 0)); this.sendHudSoon = true; },
   setAllowShop(on) { this.allowShop = !!on; this.sendHudSoon = true; this.broadcast({ t: 'toast', msg: on ? 'The host lets everyone use the shop now.' : 'Only the host can use the shop now.', kind: 'info' }); },
 
@@ -391,6 +402,10 @@ export const Net = {
     if (!d || typeof d !== 'object') return;
     if (d.t === 'in') { c.inp = d; if (d.im) c.inputMode = d.im; }
     else if (d.t === 'emote') { if (c.mover && startEmote(c.mover, String(d.k))) Sound.play('pop'); }
+    else if (d.t === 'chat') {
+      const now = performance.now(); if (typeof d.m !== 'string' || now - (c.chatAt || -1e9) < TUNING.friends.chat.every * 700) return;     // (not faster than allowed)
+      c.chatAt = now; this.chat(c.n, c.mover, d.m);
+    }
     else if (d.t === 'name') { c.name = this.freeName(d.name, c); this.lobbyChanged(); }
     else if (d.t === 'use' || d.t === 'tap' || d.t === 'call') { if (c.queue.length < 20) c.queue.push(d); }
   },
@@ -457,7 +472,7 @@ export const Net = {
       cash: g.cash, revenue: g.revenue, expenses: g.expenses, upgrades: g.upgrades, level: g.level, xp: g.xp,
       clock: Math.round(g.clock), day: g.day, hours: g.hours, signOpen: g.signOpen, name: g.name,
       served: g.servedCount, lost: g.lostCount, pending: g.pendingNextDay, tut: g.tutorialDone, goals: [...g.goalsDone],
-      stars: g.stars, reviews: g.reviews, rc: g.reviewCount, five: g.fiveStars, sp: g.specials,
+      ru: g.rushInfo(), stars: g.stars, reviews: g.reviews, rc: g.reviewCount, five: g.fiveStars, sp: g.specials,
       orders: open, max: this.max, shop: this.allowShop, np: this.clients.size + 1, who: this.numbers().map(n => this.nameOf(n)),
     };
   },
@@ -613,6 +628,7 @@ export const Net = {
       return;
     }
     if (d.t === 'toast') { this.ui.toast(String(d.msg).slice(0, 200), d.kind); if (d.kind === 'money') Sound.play('cash'); return; }
+    if (d.t === 'chat') { const s = cleanChat(d.m); if (s) { Chat.add(d.n | 0, cleanName(d.name) || 'Player', s); if (d.n !== this.myNumber) Sound.play('pop'); } return; }
     if (d.t === 'close') { this.ui.closePanel(); return; }
     if (d.t === 'confetti') { if (this.mirror) { this.mirror.g.confetti(...d.p); if (d.first) Sound.play('party'); } return; }
     const g = this.mirror && this.mirror.g;
@@ -712,6 +728,8 @@ export const Net = {
     Object.assign(g, { cash: h.cash, revenue: h.revenue, expenses: h.expenses, upgrades: h.upgrades, level: h.level, xp: h.xp, clock: h.clock, day: h.day,
       servedCount: h.served, lostCount: h.lost, pendingNextDay: h.pending, tutorialDone: h.tut, orders: h.orders || [] });
     g.goalsDone = new Set(h.goals || []); g.specials = h.sp || 0;
+    if (h.ru && h.ru.left && !(g.rushShown && g.rushShown.left) && !fresh) Sound.play('rush');
+    g.rushShown = h.ru || {};
     if (fresh || h.rc !== g.reviewCount) { g.stars = h.stars || []; g.reviews = h.reviews || []; g.reviewCount = h.rc || 0; g.fiveStars = h.five || 0; g.showRating(); }
     const ui = this.ui;
     if (!h.pending && ui.panelOpen && ui.panelKind === 'day') ui.closePanel();     // someone started the next day
@@ -822,7 +840,7 @@ export const Net = {
   tick(dt) { if (this.role === 'host') this.hostTick(dt); },
   stop() {
     const role = this.role; if (!role) return;
-    this.role = null;
+    this.role = null; Chat.clear();
     if (this.opening) { const op = this.opening; this.opening = null; op.rej(Object.assign(new Error('Could not connect. Try again.'), { type: 'opening' })); }
     if (this.build) this.endBuild(this.hooks.world);
     if (role === 'host') {

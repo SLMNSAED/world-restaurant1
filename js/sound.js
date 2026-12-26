@@ -88,6 +88,7 @@ export const Sound = {
       case 'cash': tone(1318, t, 0.08, { vol: 0.1 }); tone(1760, t + 0.07, 0.22, { vol: 0.1 }); noise(t, 0.05, { vol: 0.05, freq: 6000 }); return;
       case 'ding': tone(1568, t, 0.5, { vol: 0.1 }); tone(3136, t, 0.25, { vol: 0.03 }); return;
       case 'bell': tone(1975, t, 0.7, { vol: 0.09 }); tone(2637, t, 0.5, { vol: 0.04 }); return;
+      case 'rush': for (let i = 0; i < 3; i++) { tone(1760, t + i * 0.24, 0.3, { vol: 0.09 }); tone(2349, t + i * 0.24 + 0.1, 0.3, { vol: 0.07 }); } return;
       case 'pop': tone(500, t, 0.08, { vol: 0.12, glide: 1.8 }); return;
       case 'door': tone(1046, t, 0.3, { vol: 0.07 }); tone(784, t + 0.15, 0.45, { vol: 0.07 }); return;
       case 'plate': noise(t, 0.09, { vol: 0.12, freq: 3200, q: 4 }); tone(2400, t, 0.12, { vol: 0.03 }); return;

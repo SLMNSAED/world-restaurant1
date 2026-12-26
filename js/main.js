@@ -9,6 +9,7 @@ import { loadTextures } from './textures.js';
 import { TUNING as T } from './tuning.js';
 import { Net, netErrorText } from './net.js';
 import { EMOTES } from './friends.js';
+import { Chat } from './chat.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -264,6 +265,9 @@ function bindScreens() {
   $('emotes').innerHTML = EMOTES.map((e, i) => `<button data-emote="${e.id}" aria-label="${e.name}"><span>${e.icon}</span><small>${e.name}</small><kbd>${i + 1}</kbd></button>`).join('');
   $('emotes').querySelectorAll('[data-emote]').forEach(b => b.onclick = () => doEmote(b.dataset.emote));
   $('btn-emote').onclick = () => showEmotes($('emotes').hidden);
+  // chat: on a phone the ready-made messages are shown first, the keyboard comes when the text field is tapped
+  Chat.init(s => Net.say(s));
+  $('btn-chat').onclick = () => { showEmotes(false); Chat.show(!Chat.open, !document.body.classList.contains('input-touch')); };
 }
 let emoteTimer = 0;
 function showEmotes(on) {
@@ -472,6 +476,7 @@ function bindInput() {
     // Escape is left to the browser (it leaves fullscreen on CrazyGames); Tab gives the mouse back instead
     if (k === 'tab') { e.preventDefault(); if (document.pointerLockElement) document.exitPointerLock(); return; }
     if (game && Net.role && k === 'b' && !e.repeat && !ui.panelOpen) { showEmotes($('emotes').hidden); return; }
+    if (game && Net.role && k === 't' && !e.repeat && !ui.panelOpen) { e.preventDefault(); showEmotes(false); Chat.show(true); return; }
     if (!$('emotes').hidden && EMOTES[+k - 1]) { doEmote(EMOTES[+k - 1].id); return; }
     if (game && ['1', '2', '3', '4'].includes(k)) { const p = ['menu', 'staff', 'shop', 'settings'][+k - 1]; if (ui.panelOpen && ui.panelKind === p) ui.closePanel(); else ui.openPanel(p, game); return; }
     if (k === 'v' && game && !e.repeat) { toggleView(); return; }
@@ -528,7 +533,7 @@ function loop(now) {
     const info = game.update(dt, input) || { tutorial: null, holdStation: null, action: null };
     input.use = false;
     Net.tick(dt);                       // playing with friends: the host sends what everyone sees
-    if ($('btn-emote').hidden === !!Net.role) { $('btn-emote').hidden = !Net.role; showEmotes(false); }
+    if ($('btn-emote').hidden === !!Net.role) { $('btn-emote').hidden = $('btn-chat').hidden = $('chat').hidden = !Net.role; showEmotes(false); Chat.show(false); }
     ui.update(game, info);              // also while paused, so cash and the clock are right behind a popup
     sessionT += dt;
     document.body.classList.toggle('show-controls', !game.paused && (game.tutorialActive || sessionT < 45));
